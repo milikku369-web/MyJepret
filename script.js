@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Silky 30fps Peak-Flash Live Photo
+   MyJepret — Mesin Kamera iPhone UI + True-Smooth 30fps Peak-Flash Live Photo
    ========================================================================== */
 
 (() => {
@@ -84,12 +84,12 @@
     bufferCanvas: document.getElementById('bufferCanvas')
   };
 
-  // Pre-allocated Zero-GC Canvas Pool (72 slot siap pakai untuk 30fps mulus)
-  const POOL_SIZE = 72;
+  // Pool 110 slot kanvas (lebih besar dari maksimal total 72 frame agar TIDAK PERNAH saling menimpa)
+  const POOL_SIZE = 110;
   const framePool = Array.from({ length: POOL_SIZE }, () => {
     const c = document.createElement('canvas');
-    c.width = 960;
-    c.height = 1280;
+    c.width = 720;
+    c.height = 960;
     const ctx = c.getContext('2d', { alpha: false, desynchronized: true });
     return { canvas: c, ctx };
   });
@@ -135,7 +135,7 @@
     videoTimerInterval: null,
     videoSeconds: 0,
 
-    // Live Photo Silky 30fps
+    // Live Photo True-Smooth 30fps
     liveRaf: null,
     lastSampleTs: 0,
     preBuffer: [],
@@ -676,7 +676,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Tajam Full HD (Kelipatan 16 untuk Hardware AVC Encoder)
+  // 2. Dimensi Foto Statik Full HD & Dimensi Klip Live Photo 30fps Mulus
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio) {
     if (state.cameraMode === 'video') return { width: 1088, height: 1920 };
@@ -686,9 +686,10 @@
   }
 
   function getLiveClipDimensions() {
-    if (state.aspectRatio === '1:1') return { width: 960, height: 960 };
-    if (state.aspectRatio === '9:16') return { width: 768, height: 1360 };
-    return { width: 960, height: 1280 };
+    // 720x960 (kelipatan 16): tajam di layar HP dan ringan untuk 30fps tanpa frame drop
+    if (state.aspectRatio === '1:1') return { width: 720, height: 720 };
+    if (state.aspectRatio === '9:16') return { width: 576, height: 1024 };
+    return { width: 720, height: 960 };
   }
 
   function scoreCanvasBrightnessFast(canvasElem) {
@@ -732,7 +733,7 @@
 
     targetCtx.save();
     targetCtx.imageSmoothingEnabled = true;
-    targetCtx.imageSmoothingQuality = 'high';
+    targetCtx.imageSmoothingQuality = 'medium';
     if (state.facingMode === 'user') {
       targetCtx.translate(tw, 0);
       targetCtx.scale(-1, 1);
@@ -790,7 +791,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Zero-GC Silky 30fps Ring-Buffer Frame Sampler
+  // 4. Non-Overlapping 110-Slot 30fps Frame Sampler
   // --------------------------------------------------------------------------
   function clearAllLiveBuffers() {
     state.preBuffer.length = 0;
@@ -1250,7 +1251,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Dual-Engine HD MP4 Encoder (WebCodecs 8Mbps + MediaRecorder Fallback)
+  // 7. Dual-Engine HD MP4 Encoder (WebCodecs 6.5Mbps + MediaRecorder Fallback)
   //    & Pengemas Motion Photo Samsung/Google (.JPG)
   // --------------------------------------------------------------------------
   function dataUrlToUint8Array(dataUrl) {
@@ -1285,8 +1286,8 @@
       });
 
       const configs = [
-        { codec: 'avc1.42E01F', width, height, bitrate: 8_000_000, framerate: fps },
-        { codec: 'avc1.42001E', width, height, bitrate: 7_500_000, framerate: fps }
+        { codec: 'avc1.42E01F', width, height, bitrate: 6_500_000, framerate: fps },
+        { codec: 'avc1.42001E', width, height, bitrate: 6_000_000, framerate: fps }
       ];
 
       let configured = false;
@@ -1369,7 +1370,7 @@
         const videoTrack = stream.getVideoTracks()[0];
         const recorder = new MediaRecorder(stream, {
           mimeType: mime,
-          videoBitsPerSecond: 8_000_000
+          videoBitsPerSecond: 6_500_000
         });
         const chunks = [];
 
