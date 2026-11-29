@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Immutable ImageBitmap Live Photo
+   MyJepret — Mesin Kamera iPhone UI + Zero-Freeze 30fps Peak-Flash Live Photo
    ========================================================================== */
 
 (() => {
@@ -84,11 +84,17 @@
     bufferCanvas: document.getElementById('bufferCanvas')
   };
 
-  // Satu kanvas kerja untuk merender setiap ImageBitmap saat encoding
+  // Kanvas kerja untuk merender setiap frame unik saat encoding
   const workCanvas = document.createElement('canvas');
   workCanvas.width = 720;
   workCanvas.height = 960;
   const workCtx = workCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
+
+  // Kanvas mikro 16x16 untuk mendeteksi frame kembar (stalled HAL frame) & kecerahan flash
+  const microEvalCanvas = document.createElement('canvas');
+  microEvalCanvas.width = 16;
+  microEvalCanvas.height = 16;
+  const microEvalCtx = microEvalCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
   const state = {
     stream: null,
@@ -120,13 +126,14 @@
     videoTimerInterval: null,
     videoSeconds: 0,
 
-    // Live Photo Immutable Snapshot + Real Timestamp
+    // Live Photo Zero-Freeze 30fps
     liveVfcId: null,
     liveRafId: null,
     lastSampleTs: 0,
+    lastPresentedFrames: -1,
     isSamplingBusy: false,
-    preBuffer: [],   // Array of { bitmap: ImageBitmap, ts: number, isPortrait: boolean }
-    postFrames: [],  // Array of { bitmap: ImageBitmap, ts: number, isPortrait: boolean }
+    preBuffer: [],   // Array of { bitmap: ImageBitmap, ts: number, isPortrait: boolean, sig: Uint8Array }
+    postFrames: [],  // Array of { bitmap: ImageBitmap, ts: number, isPortrait: boolean, sig: Uint8Array }
     postTargetCount: 34,
     isCollectingPost: false,
     liveFps: 30,
@@ -142,11 +149,6 @@
 
   const bufferCtx = dom.bufferCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
   const transCtx = dom.lensTransitionCanvas.getContext('2d', { alpha: false });
-
-  const microEvalCanvas = document.createElement('canvas');
-  microEvalCanvas.width = 8;
-  microEvalCanvas.height = 8;
-  const microEvalCtx = microEvalCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -680,14 +682,34 @@
 
   function scoreCanvasBrightnessFast(canvasElem) {
     if (!canvasElem || !canvasElem.width || !canvasElem.height) return -1;
-    microEvalCtx.drawImage(canvasElem, 0, 0, 8, 8);
-    const data = microEvalCtx.getImageData(0, 0, 8, 8).data;
+    microEvalCtx.drawImage(canvasElem, 0, 0, 16, 16);
+    const data = microEvalCtx.getImageData(0, 0, 16, 16).data;
     let sum = 0;
     for (let i = 0; i < data.length; i += 4) {
       const y = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
       sum += y + (y > 220 ? (y - 220) * 4 : 0);
     }
-    return sum / 64;
+    return sum / 256;
+  }
+
+  function computeBitmapSignature(bitmap) {
+    microEvalCtx.drawImage(bitmap, 0, 0, 16, 16);
+    const rgba = microEvalCtx.getImageData(0, 0, 16, 16).data;
+    const luma = new Uint8Array(256);
+    for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
+      luma[j] = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8;
+    }
+    return luma;
+  }
+
+  function isDuplicateFrameSignature(sigA, sigB) {
+    if (!sigA || !sigB || sigA.length !== sigB.length) return false;
+    let diff = 0;
+    for (let i = 0; i < sigA.length; i++) {
+      diff += Math.abs(sigA[i] - sigB[i]);
+    }
+    // Rata-rata selisih luma < 0.65 berarti HAL kamera masih mengirim buffer yang sama
+    return (diff / sigA.length) < 0.65;
   }
 
   function drawCroppedSource(sourceElem, srcW, srcH, targetCanvas, targetCtx, applyPortraitVignette = false) {
@@ -794,7 +816,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Immutable Hardware ImageBitmap Sampler (Zero-Freeze, Real Timestamp)
+  // 4. Immutable Hardware ImageBitmap Sampler + Deduplikasi Frame Kembar
   // --------------------------------------------------------------------------
   function disposeFrameList(list) {
     for (const item of list) {
@@ -808,27 +830,45 @@
   function clearAllLiveBuffers() {
     disposeFrameList(state.preBuffer);
     disposeFrameList(state.postFrames);
+    state.lastPresentedFrames = -1;
   }
 
-  async function sampleHardwareVideoFrame(nowTs) {
+  async function sampleHardwareVideoFrame(nowTs, metadata) {
     const vid = dom.viewfinder;
     if (!vid || vid.readyState < 2 || !vid.videoWidth || !vid.videoHeight) return;
     if (state.isSamplingBusy || state.isSwitchingLens) return;
     if (!state.liveEnabled && !state.isCollectingPost) return;
 
+    // Cek apakah decoder video benar-benar menyajikan frame baru dari kamera
+    if (metadata && typeof metadata.presentedFrames === 'number') {
+      if (metadata.presentedFrames === state.lastPresentedFrames) return;
+      state.lastPresentedFrames = metadata.presentedFrames;
+    }
+
     const minStepMs = 1000 / state.liveFps;
-    if (nowTs - state.lastSampleTs < minStepMs - 3) return;
+    if (nowTs - state.lastSampleTs < minStepMs - 4) return;
 
     state.isSamplingBusy = true;
     state.lastSampleTs = nowTs;
 
     try {
-      // createImageBitmap langsung menyalin tekstur kamera tanpa blocking main thread
       const bitmap = await createImageBitmap(vid);
+      const sig = computeBitmapSignature(bitmap);
+
+      const targetArray = state.isCollectingPost ? state.postFrames : state.preBuffer;
+      const lastItem = targetArray.length > 0 ? targetArray[targetArray.length - 1] : null;
+
+      // Buang frame jika HAL kamera masih mengirim buffer yang sama persis
+      if (lastItem && isDuplicateFrameSignature(lastItem.sig, sig)) {
+        bitmap.close();
+        return;
+      }
+
       const record = {
         bitmap,
         ts: nowTs,
-        isPortrait: state.cameraMode === 'portrait'
+        isPortrait: state.cameraMode === 'portrait',
+        sig
       };
 
       if (state.isCollectingPost) {
@@ -859,16 +899,16 @@
 
     const vid = dom.viewfinder;
     if (vid && typeof vid.requestVideoFrameCallback === 'function') {
-      const onVideoFrame = (now) => {
+      const onVideoFrame = (now, metadata) => {
         if (state.cameraMode === 'video') return;
-        sampleHardwareVideoFrame(now);
+        sampleHardwareVideoFrame(now, metadata);
         state.liveVfcId = vid.requestVideoFrameCallback(onVideoFrame);
       };
       state.liveVfcId = vid.requestVideoFrameCallback(onVideoFrame);
     } else {
       const onRaf = (now) => {
         if (state.cameraMode === 'video') return;
-        sampleHardwareVideoFrame(now);
+        sampleHardwareVideoFrame(now, null);
         state.liveRafId = requestAnimationFrame(onRaf);
       };
       state.liveRafId = requestAnimationFrame(onRaf);
@@ -1291,7 +1331,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Real-Timestamp HD MP4 Encoder (ImageBitmap -> Canvas -> VideoFrame)
+  // 7. Zero-Freeze Constant-Cadence HD MP4 Encoder
   //    & Pengemas Motion Photo Samsung/Google (.JPG)
   // --------------------------------------------------------------------------
   function dataUrlToUint8Array(dataUrl) {
@@ -1302,9 +1342,22 @@
     return bytes;
   }
 
-  async function encodeFrameRecordsViaWebCodecs(frameRecords, fallbackFps) {
+  function deduplicateCombinedFrames(records) {
+    if (records.length <= 2) return records;
+    const unique = [records[0]];
+    for (let i = 1; i < records.length; i++) {
+      const prev = unique[unique.length - 1];
+      if (!isDuplicateFrameSignature(prev.sig, records[i].sig)) {
+        unique.push(records[i]);
+      }
+    }
+    return unique.length >= 4 ? unique : records;
+  }
+
+  async function encodeFrameRecordsViaWebCodecs(frameRecords, fps) {
     if (!window.Mp4Muxer || typeof VideoEncoder === 'undefined' || frameRecords.length < 2) return null;
 
+    const cleanFrames = deduplicateCombinedFrames(frameRecords);
     const { width, height } = getLiveClipDimensions();
 
     try {
@@ -1325,8 +1378,8 @@
       });
 
       const configs = [
-        { codec: 'avc1.42E01F', width, height, bitrate: 6_500_000, framerate: fallbackFps },
-        { codec: 'avc1.42001E', width, height, bitrate: 6_000_000, framerate: fallbackFps }
+        { codec: 'avc1.42E01F', width, height, bitrate: 6_500_000, framerate: fps },
+        { codec: 'avc1.42001E', width, height, bitrate: 6_000_000, framerate: fps }
       ];
 
       let configured = false;
@@ -1347,42 +1400,25 @@
         return null;
       }
 
-      // Hitung timestamp asli tiap frame dari selisih waktu perekaman kamera nyata
-      const baseTsMs = frameRecords[0].ts;
-      const defaultStepUs = Math.round(1_000_000 / fallbackFps);
-      let prevPtsUs = -defaultStepUs;
+      // Gunakan langkah waktu seragam 33.3ms (30fps) di atas frame unik agar bebas freeze
+      const stepUs = Math.round(1_000_000 / fps);
 
-      for (let i = 0; i < frameRecords.length; i++) {
+      for (let i = 0; i < cleanFrames.length; i++) {
         if (hadEncoderError) break;
 
-        if (encoder.encodeQueueSize > 6) {
+        if (encoder.encodeQueueSize > 4) {
           await encoder.flush();
         }
 
-        const rec = frameRecords[i];
-        const renderedCanvas = renderFrameRecordToWorkCanvas(rec);
-
-        let ptsUs = Math.max(0, Math.round((rec.ts - baseTsMs) * 1000));
-        if (ptsUs <= prevPtsUs) {
-          ptsUs = prevPtsUs + defaultStepUs;
-        }
-        // Batasi celah maksimum antar frame (misal saat torch menyala) agar video tidak diam terlalu lama
-        if (ptsUs - prevPtsUs > 90_000) {
-          ptsUs = prevPtsUs + 50_000;
-        }
-
-        const nextRec = frameRecords[i + 1];
-        const rawDurUs = nextRec ? Math.round((nextRec.ts - rec.ts) * 1000) : defaultStepUs;
-        const durationUs = Math.max(16_000, Math.min(90_000, rawDurUs));
+        const renderedCanvas = renderFrameRecordToWorkCanvas(cleanFrames[i]);
+        const ptsUs = i * stepUs;
 
         const vf = new VideoFrame(renderedCanvas, {
           timestamp: ptsUs,
-          duration: durationUs
+          duration: stepUs
         });
         encoder.encode(vf, { keyFrame: i === 0 || i % 24 === 0 });
         vf.close();
-
-        prevPtsUs = ptsUs;
       }
 
       if (hadEncoderError) {
@@ -1404,7 +1440,7 @@
       }
       return {
         mp4Bytes,
-        totalDurationUs: Math.max(defaultStepUs, prevPtsUs + defaultStepUs)
+        totalDurationUs: cleanFrames.length * stepUs
       };
     } catch {
       return null;
@@ -1414,6 +1450,7 @@
   async function encodeFrameRecordsViaMediaRecorder(frameRecords, fps) {
     if (typeof MediaRecorder === 'undefined' || frameRecords.length === 0) return null;
 
+    const cleanFrames = deduplicateCombinedFrames(frameRecords);
     const mimeList = [
       'video/mp4;codecs=avc1',
       'video/mp4',
@@ -1431,7 +1468,7 @@
         recCanvas.width = width;
         recCanvas.height = height;
         const recCtx = recCanvas.getContext('2d', { alpha: false });
-        recCtx.drawImage(renderFrameRecordToWorkCanvas(frameRecords[0]), 0, 0);
+        recCtx.drawImage(renderFrameRecordToWorkCanvas(cleanFrames[0]), 0, 0);
 
         const stream = recCanvas.captureStream(fps);
         const videoTrack = stream.getVideoTracks()[0];
@@ -1458,7 +1495,7 @@
           const mp4Bytes = new Uint8Array(buf);
           resolve({
             mp4Bytes,
-            totalDurationUs: Math.round((frameRecords.length * 1_000_000) / fps)
+            totalDurationUs: Math.round((cleanFrames.length * 1_000_000) / fps)
           });
         };
 
@@ -1467,14 +1504,14 @@
         let idx = 0;
         const intervalMs = Math.max(20, Math.round(1000 / fps));
         const timer = setInterval(() => {
-          if (idx >= frameRecords.length) {
+          if (idx >= cleanFrames.length) {
             clearInterval(timer);
             setTimeout(() => {
               if (recorder.state !== 'inactive') recorder.stop();
             }, 100);
             return;
           }
-          recCtx.drawImage(renderFrameRecordToWorkCanvas(frameRecords[idx++]), 0, 0);
+          recCtx.drawImage(renderFrameRecordToWorkCanvas(cleanFrames[idx++]), 0, 0);
           if (videoTrack && typeof videoTrack.requestFrame === 'function') {
             try { videoTrack.requestFrame(); } catch {}
           }
