@@ -37,11 +37,6 @@
         <span id="videoTimerText">00:00</span>
       </div>
 
-      <!-- Tombol Stabilizer Giroskop (Khusus Mode VIDEO) -->
-      <button id="btnGyroStabilizer" class="ios-pill-chip hidden" type="button" aria-label="Stabilizer Video">
-        <span id="gyroLabel">STABIL OFF</span>
-      </button>
-
       <!-- Tombol Switch FPS 30 / 60 ala iPhone (Khusus Mode VIDEO) -->
       <button id="btnVideoFps" class="ios-pill-chip gold hidden" type="button" data-fps="30" aria-label="Frame Rate Video">
         <span id="videoFpsLabel">HD • 30</span>
@@ -176,7 +171,6 @@
 
   <!-- Offscreen Canvases -->
   <canvas id="bufferCanvas" class="hidden" aria-hidden="true"></canvas>
-  <canvas id="videoRecordCanvas" class="hidden" aria-hidden="true"></canvas>
   <canvas id="lumaCanvas" width="32" height="32" class="hidden" aria-hidden="true"></canvas>
 
   <script src="script.js"></script>
