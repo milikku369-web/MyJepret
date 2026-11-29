@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — iPhone Camera Style UI (POTRET • FOTO • VIDEO)
+   MyJepret — iPhone Camera Style UI + Smooth Lens Morph & Zoom Dial
    ========================================================================== */
 
 :root {
@@ -66,9 +66,7 @@ body {
   padding-bottom: calc(env(safe-area-inset-bottom, 12px) + 6px);
 }
 
-/* --------------------------------------------------------------------------
-   Top Bar Minimalis ala iOS
-   -------------------------------------------------------------------------- */
+/* Top Bar */
 .ios-top-bar {
   display: flex;
   align-items: center;
@@ -154,9 +152,7 @@ body {
   background: #fff;
 }
 
-/* --------------------------------------------------------------------------
-   Viewfinder Stage
-   -------------------------------------------------------------------------- */
+/* Viewfinder Stage */
 .ios-viewfinder-stage {
   position: relative;
   width: 100%;
@@ -168,6 +164,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  touch-action: none;
 }
 
 .ios-viewfinder-stage[data-ratio="1:1"] {
@@ -191,11 +188,37 @@ body {
   object-fit: cover;
   display: block;
   opacity: 1;
-  transition: transform 0.22s ease;
+  transform-origin: center center;
+  will-change: transform;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-#viewfinder.mirrored {
-  transform: scaleX(-1);
+/* Jembatan Animasi Perpindahan Lensa Fisik (0.6x <-> 1x) */
+.lens-transition-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(1);
+  filter: blur(0px);
+  z-index: 6;
+  transition: opacity 0.26s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), filter 0.24s ease;
+}
+
+.lens-transition-canvas.active {
+  opacity: 1;
+  filter: blur(6px);
+}
+
+.lens-transition-canvas.morph-zoom-in {
+  transform: scale(1.38);
+}
+
+.lens-transition-canvas.morph-zoom-out {
+  transform: scale(0.72);
 }
 
 /* Efek Depth Vignette untuk Mode Potret */
@@ -204,11 +227,10 @@ body {
   inset: 0;
   pointer-events: none;
   background: radial-gradient(circle at center, transparent 48%, rgba(0, 0, 0, 0.45) 100%);
-  backdrop-filter: blur(0px);
   z-index: 3;
 }
 
-/* Grid Rule of Thirds Tipis ala iPhone */
+/* Grid Rule of Thirds */
 .ios-grid-overlay {
   position: absolute;
   inset: 0;
@@ -269,6 +291,7 @@ body {
   font-weight: 700;
   letter-spacing: 0.5px;
   color: #fff;
+  font-variant-numeric: tabular-nums;
 }
 
 .ios-status-pill.live-on {
@@ -278,7 +301,7 @@ body {
 /* Label Pencahayaan Potret ("CAHAYA ALAMI") */
 .ios-portrait-badge {
   position: absolute;
-  bottom: 54px;
+  bottom: 58px;
   left: 50%;
   transform: translateX(-50%);
   background: rgba(255, 214, 10, 0.92);
@@ -292,6 +315,60 @@ body {
   pointer-events: none;
 }
 
+/* Slider Zoom Halus ala iPhone */
+.ios-zoom-slider-tray {
+  position: absolute;
+  bottom: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 82%;
+  max-width: 310px;
+  background: rgba(18, 18, 20, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  padding: 8px 14px 6px;
+  z-index: 18;
+  animation: fadeSlideUp 0.18s ease;
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.zoom-readout {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ios-yellow);
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+#zoomRangeInput {
+  width: 100%;
+  accent-color: var(--ios-yellow);
+  height: 4px;
+  cursor: pointer;
+}
+
+.zoom-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.65);
+  margin-top: 3px;
+}
+
 /* Pemilih Lensa Bulat di Bagian Bawah Viewfinder (0.6 • 1x • 2) */
 .ios-lens-dock {
   position: absolute;
@@ -301,7 +378,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: rgba(0, 0, 0, 0.46);
+  background: rgba(0, 0, 0, 0.48);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   padding: 4px 8px;
@@ -322,15 +399,24 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+  transition:
+    width 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.16s ease,
+    color 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.ios-lens-circle:active {
+  transform: scale(0.9);
 }
 
 .ios-lens-circle.active {
-  width: 34px;
-  height: 34px;
-  background: rgba(0, 0, 0, 0.72);
+  width: 35px;
+  height: 35px;
+  background: rgba(0, 0, 0, 0.78);
   color: var(--ios-yellow);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 /* Fallback Izin Kamera */
@@ -348,9 +434,7 @@ body {
   z-index: 30;
 }
 
-/* --------------------------------------------------------------------------
-   Dek Kontrol Bawah ala iPhone (Carousel POTRET - FOTO - VIDEO + Shutter)
-   -------------------------------------------------------------------------- */
+/* Dek Kontrol Bawah ala iPhone */
 .ios-bottom-deck {
   display: flex;
   flex-direction: column;
@@ -361,7 +445,6 @@ body {
   z-index: 20;
 }
 
-/* Carousel Mode Kamera (POTRET di Kiri, FOTO di Tengah, VIDEO di Kanan) */
 .ios-mode-carousel {
   position: relative;
   width: 100%;
@@ -382,7 +465,6 @@ body {
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Posisi geser agar item aktif selalu berada tepat di tengah layar */
 .ios-mode-track[data-active-index="0"] {
   transform: translateX(74px);
 }
@@ -453,7 +535,6 @@ body {
   border-radius: 3px;
 }
 
-/* Tombol Shutter iPhone (Putih di Foto/Potret, Merah di Video) */
 .ios-shutter-ring {
   width: 74px;
   height: 74px;
@@ -481,12 +562,10 @@ body {
   transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Saat Mode VIDEO: Inti tombol menjadi merah */
 .ios-shutter-ring[data-mode="video"] .ios-shutter-core {
   background: var(--ios-red);
 }
 
-/* Saat Sedang Merekam VIDEO: Berubah menjadi kotak merah rounded */
 .ios-shutter-ring[data-mode="video"].recording .ios-shutter-core {
   width: 30px;
   height: 30px;
@@ -494,13 +573,11 @@ body {
   background: var(--ios-red);
 }
 
-/* Saat Memproses Jepretan Foto */
 .ios-shutter-ring.capturing .ios-shutter-core {
   transform: scale(0.86);
   background: #e5e5ea;
 }
 
-/* Tombol Putar Kamera iOS */
 .ios-flip-circle {
   width: 48px;
   height: 48px;
@@ -519,9 +596,7 @@ body {
   transform: rotate(180deg) scale(0.92);
 }
 
-/* --------------------------------------------------------------------------
-   Modal Pratinjau Hasil
-   -------------------------------------------------------------------------- */
+/* Modal Pratinjau Hasil */
 .preview-modal {
   position: fixed;
   inset: 0;
