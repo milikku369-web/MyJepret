@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smooth Zoom (0.6x - 5.0x) & Lens Morph
+   MyJepret — Mesin Kamera iPhone UI + Animated Smooth Zoom & Lens Morph
    ========================================================================== */
 
 (() => {
@@ -69,8 +69,8 @@
     stream: null,
     videoTrack: null,
     facingMode: 'environment',
-    currentZoom: 1.0,          // Nilai zoom aktif: 0.6 s/d 5.0
-    digitalCropZoom: 1.0,      // Faktor crop digital untuk canvas capture bila hardware zoom mentok
+    currentZoom: 1.0,
+    digitalCropZoom: 1.0,
     mainRearDeviceId: null,
     ultrawideDeviceId: null,
     savedProfile: null,
@@ -78,6 +78,7 @@
     supportsZoom: false,
     zoomRange: { min: 1, max: 4 },
     isSwitchingLens: false,
+    zoomAnimRaf: null,
     zoomTrayHideTimer: null,
 
     cameraMode: 'photo',
@@ -327,7 +328,6 @@
       sy = Math.round((vh - sh) / 2);
     }
 
-    // Ikut terapkan digitalCropZoom jika zoom melebihi kapasitas hardware
     const cropFactor = Math.max(1, state.digitalCropZoom);
     if (cropFactor > 1.01) {
       const zoomedSw = Math.round(sw / cropFactor);
@@ -373,7 +373,7 @@
     transCtx.drawImage(vid, 0, 0, canvas.width, canvas.height);
 
     canvas.classList.remove('morph-zoom-in', 'morph-zoom-out', 'active');
-    void canvas.offsetWidth; // Force reflow
+    void canvas.offsetWidth;
     canvas.classList.add('active');
     if (direction === 'in') canvas.classList.add('morph-zoom-in');
     else canvas.classList.add('morph-zoom-out');
@@ -423,7 +423,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Pembukaan Kamera & Sistem Zoom Halus (0.6x - 5.0x)
+  // 5. Pembukaan Kamera & Sistem Animasi Zoom Halus (0.6x - 5.0x)
   // --------------------------------------------------------------------------
   function stopCurrentStream() {
     stopRingBuffer();
@@ -519,19 +519,66 @@
       }
     }
 
-    await applySmoothZoom(state.currentZoom, { instant: true });
-    updateZoomUI();
+    await applySmoothZoom(state.currentZoom);
+    updateZoomUI(state.currentZoom);
 
     state.ringBuffer = [];
     startRingBuffer();
     return true;
   }
 
-  // Fungsi utama pengatur zoom (mendukung tombol cepat, slider, maupun pinch-to-zoom)
+  // Interpolasi zoom bertahap (requestAnimationFrame) agar animasi zoom-in & zoom-out
+  // selalu mulus meskipun driver hardware zoom Android melompat instan!
+  function animateZoomTo(targetZoom, durationMs = 240) {
+    if (state.zoomAnimRaf) {
+      cancelAnimationFrame(state.zoomAnimRaf);
+      state.zoomAnimRaf = null;
+    }
+
+    const startZoom = state.currentZoom;
+    if (Math.abs(targetZoom - startZoom) < 0.01) {
+      state.currentZoom = targetZoom;
+      applySmoothZoom(targetZoom);
+      updateZoomUI(targetZoom);
+      return;
+    }
+
+    const startTime = performance.now();
+    let hwBusy = false;
+
+    const step = (now) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / durationMs);
+      // Kurva ease-out cubic ala iOS
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const interpolated = startZoom + (targetZoom - startZoom) * eased;
+
+      state.currentZoom = interpolated;
+      updateZoomUI(interpolated);
+
+      if (!hwBusy || progress === 1) {
+        hwBusy = true;
+        applySmoothZoom(interpolated).finally(() => {
+          hwBusy = false;
+        });
+      }
+
+      if (progress < 1) {
+        state.zoomAnimRaf = requestAnimationFrame(step);
+      } else {
+        state.currentZoom = targetZoom;
+        state.zoomAnimRaf = null;
+        applySmoothZoom(targetZoom);
+        updateZoomUI(targetZoom);
+      }
+    };
+
+    state.zoomAnimRaf = requestAnimationFrame(step);
+  }
+
   async function setZoomLevel(newZoom, { animated = true, showSlider = false } = {}) {
     if (state.isSwitchingLens) return;
     const clampedZoom = Math.max(0.6, Math.min(5.0, Math.round(newZoom * 10) / 10));
-    const prevZoom = state.currentZoom;
 
     if (showSlider) revealZoomSliderTemporarily();
 
@@ -541,9 +588,12 @@
       const targetSensorId = needsUltrawide ? state.ultrawideDeviceId : state.mainRearDeviceId;
 
       if (!isStreamAliveOnSensor(targetSensorId)) {
+        if (state.zoomAnimRaf) {
+          cancelAnimationFrame(state.zoomAnimRaf);
+          state.zoomAnimRaf = null;
+        }
         state.isSwitchingLens = true;
         try {
-          // Tampilkan animasi morph snapshot agar perpindahan 0.6x <-> 1x terasa halus!
           beginLensMorphOverlay(needsUltrawide ? 'out' : 'in');
           await startCamera({ deviceId: targetSensorId, targetZoom: clampedZoom });
           finishLensMorphOverlay();
@@ -554,20 +604,26 @@
       }
     }
 
-    state.currentZoom = clampedZoom;
-    await applySmoothZoom(clampedZoom, { instant: !animated, prevZoom });
-    updateZoomUI();
+    if (animated) {
+      animateZoomTo(clampedZoom, 250);
+    } else {
+      if (state.zoomAnimRaf) {
+        cancelAnimationFrame(state.zoomAnimRaf);
+        state.zoomAnimRaf = null;
+      }
+      state.currentZoom = clampedZoom;
+      await applySmoothZoom(clampedZoom);
+      updateZoomUI(clampedZoom);
+    }
   }
 
-  async function applySmoothZoom(zoomValue, { instant = false } = {}) {
+  async function applySmoothZoom(zoomValue) {
     if (!state.videoTrack) return;
 
-    dom.viewfinder.style.transition = instant
-      ? 'none'
-      : 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)';
+    // Tidak memakai CSS transition di sini karena sudah diinterpolasi per-frame oleh rAF
+    dom.viewfinder.style.transition = 'none';
 
     const mirrorPrefix = state.facingMode === 'user' ? 'scaleX(-1) ' : '';
-    // Jika memakai sensor fisik ultrawide untuk 0.6x, skala optik sensor itu sudah 1.0
     const effectiveZoom = (zoomValue < 1.0 && state.ultrawideDeviceId) ? 1.0 : zoomValue;
 
     if (state.supportsZoom && effectiveZoom >= 1.0) {
@@ -582,30 +638,28 @@
       } catch {}
     }
 
-    // Fallback zoom digital mulus jika hardware zoom tidak mengekspos constraint
     const visualScale = effectiveZoom >= 1.0 ? effectiveZoom : 1.0;
     state.digitalCropZoom = visualScale;
     dom.viewfinder.style.transform = `${mirrorPrefix}scale(${visualScale.toFixed(3)})`;
   }
 
-  function updateZoomUI() {
-    const z = state.currentZoom;
+  function updateZoomUI(displayZoom = state.currentZoom) {
+    const z = displayZoom;
     const formatted = `${z.toFixed(1)}x`;
 
-    dom.lensStatusBadge.textContent = state.facingMode === 'user' && z === 1.0 ? 'DEPAN' : formatted;
+    dom.lensStatusBadge.textContent = state.facingMode === 'user' && Math.abs(z - 1.0) < 0.05 ? 'DEPAN' : formatted;
     dom.zoomSliderValue.textContent = z.toFixed(1);
     dom.zoomRangeInput.value = z.toFixed(1);
 
-    // Perbarui tombol aktif & teks label dinamis ala iPhone
     [dom.btnLens06, dom.btnLens10, dom.btnLens20].forEach((b) => b.classList.remove('active'));
     dom.btnLens06.textContent = '0.6';
     dom.btnLens10.textContent = '1';
     dom.btnLens20.textContent = '2';
 
-    if (z < 1.0) {
+    if (z < 0.98) {
       dom.btnLens06.classList.add('active');
       dom.btnLens06.textContent = `${z.toFixed(1)}x`;
-    } else if (z >= 2.0) {
+    } else if (z >= 1.98) {
       dom.btnLens20.classList.add('active');
       dom.btnLens20.textContent = `${z.toFixed(1)}x`;
     } else {
@@ -1052,16 +1106,13 @@
   }
 
   // --------------------------------------------------------------------------
-  // 10. Event Listeners (Pinch-to-Zoom, Slider Zoom, Swipe Mode, Lensa 0.6/1/2)
+  // 10. Event Listeners
   // --------------------------------------------------------------------------
   function bindEvents() {
     dom.modeItems.forEach((item) => {
       item.addEventListener('click', () => switchCameraMode(item.dataset.mode));
     });
 
-    // Gesture Sentuh pada Viewfinder:
-    // - 1 Jari: Swipe pindah mode (POTRET <-> FOTO <-> VIDEO)
-    // - 2 Jari: Pinch-to-Zoom (0.6x s/d 5.0x)
     let touchStartX = 0;
     let initialPinchDist = 0;
     let initialPinchZoom = 1.0;
@@ -1108,7 +1159,6 @@
       }
     }, { passive: true });
 
-    // Swipe pada Carousel Mode Bawah
     let modeTouchX = 0;
     dom.modeCarousel.addEventListener('touchstart', (e) => {
       if (e.touches.length === 1) modeTouchX = e.touches[0].clientX;
@@ -1123,13 +1173,11 @@
       else if (dx > 0 && curIdx > 0) switchCameraMode(order[curIdx - 1]);
     }, { passive: true });
 
-    // Slider Zoom Interaktif
     dom.zoomRangeInput.addEventListener('input', (e) => {
       const val = parseFloat(e.target.value);
       setZoomLevel(val, { animated: false, showSlider: true });
     });
 
-    // Tekan-tahan pada dock lensa untuk membuka slider zoom halus
     let dockHoldTimer = null;
     dom.iosLensDock.addEventListener('pointerdown', () => {
       dockHoldTimer = setTimeout(() => revealZoomSliderTemporarily(), 260);
@@ -1137,7 +1185,6 @@
     dom.iosLensDock.addEventListener('pointerup', () => clearTimeout(dockHoldTimer));
     dom.iosLensDock.addEventListener('pointerleave', () => clearTimeout(dockHoldTimer));
 
-    // Tombol Lensa 0.6x / 1x / 2x dengan animasi mulus
     dom.btnLens06.addEventListener('click', () => {
       if (state.facingMode !== 'environment') return;
       setZoomLevel(0.6, { animated: true, showSlider: false });
