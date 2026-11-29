@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + 3.0s Fluid Live Photo & Reliable Flash
+   MyJepret — Mesin Kamera iPhone UI + 3.0s Live Photo & Peak-Flash Cover Sync
    ========================================================================== */
 
 (() => {
@@ -99,18 +99,26 @@
     // Live Photo ~3.0 Detik (72 frame @ 24fps, zero GPU stall)
     liveRaf: null,
     lastSampleTs: 0,
-    preBuffer: [],        // Maks 36 ImageBitmap (~1.5 detik pra-shutter)
-    postFrames: [],       // Dinamis hingga total pre + post = 72 frame (~3.0 detik)
+    preBuffer: [],
+    postFrames: [],
     postTargetCount: 36,
     isCollectingPost: false,
     liveFps: 24,
-    peakFrameOffset: 18,
+    mainFlashStartIdx: 10,
+    mainFlashEndIdx: 24,
 
     lastResult: null
   };
 
   const bufferCtx = dom.bufferCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
   const transCtx = dom.lensTransitionCanvas.getContext('2d', { alpha: false });
+
+  // Canvas mikro 8x8 khusus untuk memilih frame puncak flash setelah rekaman selesai (0 lag)
+  const microEvalCanvas = document.createElement('canvas');
+  microEvalCanvas.width = 8;
+  microEvalCanvas.height = 8;
+  const microEvalCtx = microEvalCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // --------------------------------------------------------------------------
@@ -326,6 +334,18 @@
     return { width: 640, height: 848 };
   }
 
+  function scoreBitmapBrightnessFast(bmp) {
+    if (!bmp || !bmp.width || !bmp.height) return -1;
+    microEvalCtx.drawImage(bmp, 0, 0, 8, 8);
+    const data = microEvalCtx.getImageData(0, 0, 8, 8).data;
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const y = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      sum += y + (y > 220 ? (y - 220) * 4 : 0);
+    }
+    return sum / 64;
+  }
+
   function drawCroppedSource(sourceElem, srcW, srcH, targetCanvas, targetCtx, applyPortraitVignette = false) {
     if (!sourceElem || !srcW || !srcH) return false;
 
@@ -429,14 +449,16 @@
 
   function startLiveSampler() {
     stopLiveSampler();
-    if (!state.liveEnabled || state.cameraMode === 'video') return;
+    if (state.cameraMode === 'video') return;
 
     const frameIntervalMs = 1000 / state.liveFps;
     let busy = false;
 
     const tick = (now) => {
       state.liveRaf = requestAnimationFrame(tick);
-      if (!state.liveEnabled || state.cameraMode === 'video' || state.isSwitchingLens) return;
+      if (state.cameraMode === 'video' || state.isSwitchingLens) return;
+      // Tetap sampling jika liveEnabled aktif ATAU sedang proses jepret flash
+      if (!state.liveEnabled && !state.isCollectingPost) return;
       if (busy || now - state.lastSampleTs < frameIntervalMs) return;
 
       const vid = dom.viewfinder;
@@ -448,7 +470,7 @@
       createImageBitmap(vid)
         .then((bmp) => {
           busy = false;
-          if (!state.liveEnabled || state.cameraMode === 'video') {
+          if (state.cameraMode === 'video' || (!state.liveEnabled && !state.isCollectingPost)) {
             bmp.close();
             return;
           }
@@ -459,12 +481,14 @@
             } else {
               bmp.close();
             }
-          } else {
+          } else if (state.liveEnabled) {
             state.preBuffer.push(bmp);
             while (state.preBuffer.length > 36) {
               const old = state.preBuffer.shift();
               if (old) old.close();
             }
+          } else {
+            bmp.close();
           }
         })
         .catch(() => {
@@ -605,7 +629,7 @@
     updateFlashButtonAvailability();
     if (state.cameraMode === 'video') {
       dom.recBufferBadge.textContent = `HD ${state.videoTargetFps}`;
-    } else if (state.liveEnabled) {
+    } else {
       startLiveSampler();
     }
 
@@ -764,7 +788,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Ritme Flash Tanpa CPU Stall + Durasi Live Photo Selalu Genap 3.0 Detik
+  // 6. Ritme Flash Alami + Pemilihan Frame Statik Tepat di Puncak Flash
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -777,75 +801,99 @@
     } catch {}
   }
 
-  function snapFastStillDataUrl(isPortrait) {
-    if (!drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) return null;
-    return dom.bufferCanvas.toDataURL('image/jpeg', 0.94);
-  }
-
-  async function runFlashAndCaptureSequence(postDurationTargetMs) {
-    const size = getAlignedCaptureSize(state.aspectRatio);
-    dom.bufferCanvas.width = size.width;
-    dom.bufferCanvas.height = size.height;
-    const isPortrait = state.cameraMode === 'portrait';
-
-    const canUseFlash =
-      state.flashMode !== 'off' &&
-      !dom.btnFlash.disabled &&
-      (state.facingMode === 'user' || state.supportsTorch);
-
+  async function runFlashTimeline(postDurationTargetMs, canUseFlash) {
     const seqStart = performance.now();
 
-    // 1. Tanpa Flash
     if (!canUseFlash) {
-      state.peakFrameOffset = 2;
-      const shot = snapFastStillDataUrl(isPortrait);
+      state.mainFlashStartIdx = 0;
+      state.mainFlashEndIdx = 2;
       if (state.liveEnabled) {
         const remaining = Math.max(250, postDurationTargetMs - (performance.now() - seqStart));
         await sleep(remaining);
+      } else {
+        await sleep(90);
       }
-      return shot;
+      return;
     }
 
-    // 2. Flash ON
     if (state.flashMode === 'on') {
+      state.mainFlashStartIdx = Math.max(0, state.postFrames.length);
       await setTorch(true);
-      await sleep(340); // Beri ruang driver HAL Android menyalakan LED penuh
-      state.peakFrameOffset = Math.max(1, state.postFrames.length);
-      const shot = snapFastStillDataUrl(isPortrait);
-      await sleep(70);
+      await sleep(420);
+      state.mainFlashEndIdx = Math.max(state.mainFlashStartIdx + 1, state.postFrames.length);
       await setTorch(false);
 
       if (state.liveEnabled) {
         const remaining = Math.max(250, postDurationTargetMs - (performance.now() - seqStart));
         await sleep(remaining);
       }
-      return shot;
+      return;
     }
 
-    // 3. Flash KEDIP (Pre-flash 200ms -> Jeda 220ms -> Main Flash 420ms, ringan tanpa baca piksel)
+    // Mode KEDIP: Pre-flash 200ms -> Jeda 220ms -> Main Flash 440ms
     await setTorch(true);
     await sleep(200);
     await setTorch(false);
 
     await sleep(220);
 
+    // Catat tepat indeks awal & akhir saat Main Flash menyala
+    state.mainFlashStartIdx = Math.max(0, state.postFrames.length);
     await setTorch(true);
-    // Tunggu 340ms agar LED fisik menyala penuh di driver kamera Samsung sebelum jepret
-    await sleep(340);
-
-    state.peakFrameOffset = Math.max(1, state.postFrames.length);
-    const shot = snapFastStillDataUrl(isPortrait);
-    await sleep(80);
-
+    await sleep(440);
+    state.mainFlashEndIdx = Math.max(state.mainFlashStartIdx + 1, state.postFrames.length + 2);
     await setTorch(false);
 
-    // Lengkapi sisa durasi pasca-shutter sehingga total Live Photo selalu ~3.0 detik
     if (state.liveEnabled) {
       const remaining = Math.max(350, postDurationTargetMs - (performance.now() - seqStart));
       await sleep(remaining);
+    } else {
+      await sleep(60);
+    }
+  }
+
+  /**
+   * Memilih frame paling terang dari jendela Main Flash di `postFrames`
+   * sehingga foto statik (.JPG) dan puncak video Live Photo 100% identik!
+   */
+  function extractBestFlashStillFromPostFrames(isPortrait) {
+    const frames = state.postFrames;
+    if (!frames || frames.length === 0) {
+      if (!drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) return null;
+      return {
+        dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.94),
+        bestPostIdx: 0
+      };
     }
 
-    return shot;
+    const start = Math.max(0, Math.min(frames.length - 1, state.mainFlashStartIdx));
+    const end = Math.max(start, Math.min(frames.length - 1, state.mainFlashEndIdx));
+
+    let bestIdx = end;
+    let bestScore = -1;
+
+    for (let i = start; i <= end; i++) {
+      const score = scoreBitmapBrightnessFast(frames[i]);
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+
+    const chosenBmp = frames[bestIdx];
+    drawCroppedSource(
+      chosenBmp,
+      chosenBmp.width,
+      chosenBmp.height,
+      dom.bufferCanvas,
+      bufferCtx,
+      isPortrait
+    );
+
+    return {
+      dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.94),
+      bestPostIdx: bestIdx
+    };
   }
 
   // --------------------------------------------------------------------------
@@ -1098,21 +1146,33 @@
     state.isCapturing = true;
     dom.btnShutter.classList.add('capturing');
 
-    // Lengkapi sisa durasi agar total preBuffer + postFrames selalu genap ~3.0 detik (72 frame)
+    const size = getAlignedCaptureSize(state.aspectRatio);
+    dom.bufferCanvas.width = size.width;
+    dom.bufferCanvas.height = size.height;
+    const isPortrait = state.cameraMode === 'portrait';
+
+    const canUseFlash =
+      state.flashMode !== 'off' &&
+      !dom.btnFlash.disabled &&
+      (state.facingMode === 'user' || state.supportsTorch);
+
     closeBitmaps(state.postFrames);
-    const missingFromPre = Math.max(0, 36 - state.preBuffer.length);
-    state.postTargetCount = 36 + missingFromPre;
+    const missingFromPre = state.liveEnabled ? Math.max(0, 36 - state.preBuffer.length) : 0;
+    state.postTargetCount = state.liveEnabled ? (36 + missingFromPre) : 26;
     const postDurationTargetMs = Math.round((state.postTargetCount / state.liveFps) * 1000);
 
-    state.isCollectingPost = state.liveEnabled;
+    // Aktifkan sampler selama flash agar setiap kilatan LED tertangkap sebagai ImageBitmap
+    state.isCollectingPost = state.liveEnabled || canUseFlash;
 
     try {
-      const stillDataUrl = await runFlashAndCaptureSequence(postDurationTargetMs);
+      await runFlashTimeline(postDurationTargetMs, canUseFlash);
       state.isCollectingPost = false;
-      if (!stillDataUrl) return;
 
-      const size = getAlignedCaptureSize(state.aspectRatio);
-      const stillJpegBytes = dataUrlToUint8Array(stillDataUrl);
+      // Pilih frame puncak kilatan flash langsung dari rekaman bitmap (100% sinkron)
+      const peakResult = extractBestFlashStillFromPostFrames(isPortrait);
+      if (!peakResult || !peakResult.dataUrl) return;
+
+      const stillJpegBytes = dataUrlToUint8Array(peakResult.dataUrl);
       const prefix = state.cameraMode === 'portrait' ? 'MyJepret_PT' : 'MyJepret';
       const fileName = `${prefix}_${getStamp()}.jpg`;
 
@@ -1123,7 +1183,6 @@
 
       const combinedBitmaps = [...state.preBuffer, ...state.postFrames];
       if (state.liveEnabled && combinedBitmaps.length >= 16) {
-        const isPortrait = state.cameraMode === 'portrait';
         const mp4Bytes = await encodeBitmapsToMp4(
           combinedBitmaps,
           size.width,
@@ -1133,7 +1192,7 @@
         );
 
         if (mp4Bytes) {
-          const keyIndex = Math.min(combinedBitmaps.length - 1, state.preBuffer.length + state.peakFrameOffset);
+          const keyIndex = Math.min(combinedBitmaps.length - 1, state.preBuffer.length + peakResult.bestPostIdx);
           const presentationTimestampUs = Math.round((keyIndex * 1_000_000) / state.liveFps);
           const durationSec = (combinedBitmaps.length / state.liveFps).toFixed(1);
 
@@ -1354,10 +1413,7 @@
       state.liveEnabled = !state.liveEnabled;
       dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
       dom.recBufferBadge.textContent = state.liveEnabled ? 'LIVE' : 'FOTO';
-      if (state.liveEnabled) {
-        startLiveSampler();
-      } else {
-        stopLiveSampler();
+      if (!state.liveEnabled) {
         clearAllLiveBuffers();
       }
     });
@@ -1371,7 +1427,6 @@
       dom.ratioLabel.textContent = labels[next];
       dom.viewfinderStage.dataset.ratio = next;
       clearAllLiveBuffers();
-      if (state.liveEnabled) startLiveSampler();
     });
 
     dom.btnFlipCamera.addEventListener('click', async () => {
