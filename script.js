@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Fluid Live Photo & Peak-Flash Lock
+   MyJepret — Mesin Kamera iPhone UI + Crisp Double-Flash & Peak Live Photo
    ========================================================================== */
 
 (() => {
@@ -97,11 +97,10 @@
     videoTimerInterval: null,
     videoSeconds: 0,
 
-    // Fluid Ring-Buffer berbasis ImageBitmap agar gerakan Live Photo tidak kaku
     bufferRaf: null,
     lastBufferSampleTs: 0,
-    ringBuffer: [], // Array of { bitmap, ts, lumaScore }
-    maxBufferFrames: 42, // ~1.4 detik @ 30fps
+    ringBuffer: [], // { bitmap, ts }
+    maxBufferFrames: 45,
     targetFps: 30,
 
     lastResult: null
@@ -326,14 +325,16 @@
     lumaCtx.drawImage(sourceCanvas, 0, 0, 32, 32);
     const data = lumaCtx.getImageData(0, 0, 32, 32).data;
     let totalLuma = 0;
-    let highlightBoost = 0;
+    let flareScore = 0;
 
     for (let i = 0; i < data.length; i += 4) {
       const y = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
       totalLuma += y;
-      if (y > 205) highlightBoost += (y - 205) * 3.0;
+      // Beri bobot sangat tinggi pada titik kilatan flash putih terang (flare)
+      if (y > 235) flareScore += (y - 235) * 8.0;
+      else if (y > 200) flareScore += (y - 200) * 2.5;
     }
-    return totalLuma / 1024 + highlightBoost / 256;
+    return totalLuma / 1024 + flareScore / 128;
   }
 
   function drawCroppedSource(sourceElem, srcW, srcH, targetCanvas, targetCtx, applyPortraitVignette = false) {
@@ -457,7 +458,7 @@
               bitmap.close();
               return;
             }
-            state.ringBuffer.push({ bitmap, ts: performance.now(), isFlashPeak: false });
+            state.ringBuffer.push({ bitmap, ts: performance.now() });
             while (state.ringBuffer.length > state.maxBufferFrames) {
               const evicted = state.ringBuffer.shift();
               if (evicted && evicted.bitmap) {
@@ -764,7 +765,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Ritme Flash iPhone: Gerakan Mulus -> Kedip Metering -> Puncak Flash Utama
+  // 6. Ritme Kedip Flash Cepat & Tangkap Puncak Kilatan (Sebelum AE Meredup)
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -781,11 +782,38 @@
     const vid = dom.viewfinder;
     if (!vid || vid.readyState < 2 || !vid.videoWidth) return null;
     try {
-      const bitmap = await createImageBitmap(vid);
-      return { bitmap, ts: performance.now() };
+      return await createImageBitmap(vid);
     } catch {
       return null;
     }
+  }
+
+  async function samplePeakFlashBurst(isPortrait, burstCount = 5, stepMs = 35) {
+    const candidates = [];
+    for (let i = 0; i < burstCount; i++) {
+      if (drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) {
+        const luma = computeMicroLumaScore(dom.bufferCanvas);
+        const dataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.94);
+        const bitmap = await grabCurrentBitmapFrame();
+        candidates.push({
+          dataUrl,
+          luma,
+          bitmap,
+          ts: performance.now()
+        });
+      }
+      if (i < burstCount - 1) await sleep(stepMs);
+    }
+
+    candidates.sort((a, b) => b.luma - a.luma);
+    const winner = candidates[0] || null;
+
+    for (let i = 1; i < candidates.length; i++) {
+      if (candidates[i].bitmap) {
+        try { candidates[i].bitmap.close(); } catch {}
+      }
+    }
+    return winner;
   }
 
   async function runFlashAndCaptureSequence() {
@@ -799,9 +827,9 @@
       !dom.btnFlash.disabled &&
       (state.facingMode === 'user' || state.supportsTorch);
 
-    // 1. Tanpa Flash (OFF atau lensa 0.6x)
+    // 1. Tanpa Flash
     if (!canUseFlash) {
-      if (state.liveEnabled) await sleep(220);
+      if (state.liveEnabled) await sleep(200);
       drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait);
       const peakBitmap = await grabCurrentBitmapFrame();
       return {
@@ -811,80 +839,43 @@
       };
     }
 
-    // 2. Mode Flash ON (Menyala penuh langsung lalu kunci di puncak terang)
+    // 2. Flash ON (Langsung menyala terang lalu tangkap di puncak kilatan)
     if (state.flashMode === 'on') {
       await setTorch(true);
-      await sleep(240);
-
-      const samples = [];
-      for (let i = 0; i < 4; i++) {
-        if (drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) {
-          samples.push({
-            dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.94),
-            luma: computeMicroLumaScore(dom.bufferCanvas),
-            bitmap: await grabCurrentBitmapFrame(),
-            ts: performance.now()
-          });
-        }
-        if (i < 3) await sleep(45);
-      }
-
-      samples.sort((a, b) => b.luma - a.luma);
-      const best = samples[0];
+      await sleep(210);
+      const winner = await samplePeakFlashBurst(isPortrait, 5, 35);
       await setTorch(false);
 
       return {
-        stillDataUrl: best ? best.dataUrl : dom.bufferCanvas.toDataURL('image/jpeg', 0.94),
-        peakBitmap: best && best.bitmap ? best.bitmap.bitmap : null,
-        cutoffTs: best ? best.ts : performance.now()
+        stillDataUrl: winner ? winner.dataUrl : dom.bufferCanvas.toDataURL('image/jpeg', 0.94),
+        peakBitmap: winner ? winner.bitmap : null,
+        cutoffTs: winner ? winner.ts : performance.now()
       };
     }
 
-    // 3. Mode Flash KEDIP (Persis seperti iPhone: Pre-Flash singkat -> Jeda AE -> Main Flash Puncak)
+    // 3. Flash KEDIP (Pre-Flash singkat -> Jeda cepat -> Main Flash Puncak Sebelum AE Meredup!)
+    const preFlashCutoffTs = performance.now();
+
+    // Kedipan pertama (singkat 220ms agar LED fisik menyala kilat lalu padam)
     await setTorch(true);
-    await sleep(130); // Kedipan pertama (metering)
+    await sleep(220);
     await setTorch(false);
 
-    await sleep(260); // Jeda gelap sesaat sambil kamera menyiapkan eksposur
+    // Jeda pendek 140ms (cukup untuk transisi kedip tanpa membuat sensor kehilangan momentum)
+    await sleep(140);
 
-    // Flash kedua (puncak cahaya utama)
+    // Flash kedua (puncak utama) -> Tangkap cepat tepat saat LED menyala penuh!
     await setTorch(true);
-    await sleep(130); // Tunggu LED mencapai terang penuh & kamera menyesuaikan cahaya
+    await sleep(200); // Waktu yang pas saat LED menyala penuh & kilatan cermin berada di puncaknya
 
-    const peakCandidates = [];
-    for (let i = 0; i < 6; i++) {
-      if (drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) {
-        const luma = computeMicroLumaScore(dom.bufferCanvas);
-        const dataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.94);
-        const grabbed = await grabCurrentBitmapFrame();
-        peakCandidates.push({
-          dataUrl,
-          luma,
-          bitmap: grabbed ? grabbed.bitmap : null,
-          ts: performance.now()
-        });
-      }
-      if (i < 5) await sleep(40);
-    }
-
-    // Matikan flash setelah puncak cahaya berhasil ditangkap
+    const winner = await samplePeakFlashBurst(isPortrait, 5, 32);
     await setTorch(false);
-
-    // Pilih frame dengan cahaya flash paling maksimal & bersih sebagai Cover Photo + Akhir Live Photo
-    peakCandidates.sort((a, b) => b.luma - a.luma);
-    const winner = peakCandidates[0];
-
-    // Tutup bitmap kandidat lain yang tidak terpakai
-    for (let i = 1; i < peakCandidates.length; i++) {
-      if (peakCandidates[i].bitmap) {
-        try { peakCandidates[i].bitmap.close(); } catch {}
-      }
-    }
 
     return {
       stillDataUrl: winner ? winner.dataUrl : dom.bufferCanvas.toDataURL('image/jpeg', 0.94),
       peakBitmap: winner ? winner.bitmap : null,
-      cutoffTs: winner ? winner.ts : performance.now()
+      // Potong buffer tepat sebelum kedipan pertama agar klip langsung menuju kilatan puncak
+      cutoffTs: preFlashCutoffTs + 260
     };
   }
 
@@ -1155,15 +1146,14 @@
       let metaText = `${state.cameraMode === 'portrait' ? 'Mode Potret' : 'Foto'} (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
 
       if (state.liveEnabled && state.ringBuffer.length >= 6) {
-        // Ambil hanya gerakan sebelum puncak flash agar tidak merekam momen gelap setelah flash mati
         const validPreFrames = state.ringBuffer
           .filter((item) => item.ts <= captureData.cutoffTs)
           .slice(-34)
           .map((item) => item.bitmap);
 
-        // Kunci akhir klip tepat di puncak flash menyala (ditahan 3 frame agar berhenti di momen terang)
+        // Kunci 4 frame terakhir tepat di puncak kilatan flash (sehingga Live Photo berhenti di momen paling terang!)
         const timelineBitmaps = peakBitmap
-          ? [...validPreFrames, peakBitmap, peakBitmap, peakBitmap]
+          ? [...validPreFrames, peakBitmap, peakBitmap, peakBitmap, peakBitmap]
           : validPreFrames;
 
         const isPortrait = state.cameraMode === 'portrait';
@@ -1268,7 +1258,6 @@
     vid.classList.add('playing');
     vid.play().catch(() => {});
     vid.onended = () => {
-      // Kembali menampilkan foto puncak flash yang tajam saat klip selesai
       vid.classList.remove('playing');
     };
   }
