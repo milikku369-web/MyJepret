@@ -1,6 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI (POTRET • FOTO • VIDEO + Motion Photo)
-   Smooth Zoom 1x <-> 2x Tanpa Restart Stream + Zero-Blink Reload
+   MyJepret — Mesin Kamera iPhone UI + Smooth Zoom (0.6x - 5.0x) & Lens Morph
    ========================================================================== */
 
 (() => {
@@ -20,12 +19,18 @@
 
     viewfinderStage: document.getElementById('viewfinderStage'),
     viewfinder: document.getElementById('viewfinder'),
+    lensTransitionCanvas: document.getElementById('lensTransitionCanvas'),
     portraitDepthOverlay: document.getElementById('portraitDepthOverlay'),
     focusRing: document.getElementById('focusRing'),
     lensStatusBadge: document.getElementById('lensStatusBadge'),
     recBufferBadge: document.getElementById('recBufferBadge'),
     portraitLightingBadge: document.getElementById('portraitLightingBadge'),
 
+    zoomSliderTray: document.getElementById('zoomSliderTray'),
+    zoomSliderValue: document.getElementById('zoomSliderValue'),
+    zoomRangeInput: document.getElementById('zoomRangeInput'),
+
+    iosLensDock: document.getElementById('iosLensDock'),
     btnLens06: document.getElementById('btnLens06'),
     btnLens10: document.getElementById('btnLens10'),
     btnLens20: document.getElementById('btnLens20'),
@@ -64,13 +69,16 @@
     stream: null,
     videoTrack: null,
     facingMode: 'environment',
-    activeLensMode: '1.0',
+    currentZoom: 1.0,          // Nilai zoom aktif: 0.6 s/d 5.0
+    digitalCropZoom: 1.0,      // Faktor crop digital untuk canvas capture bila hardware zoom mentok
     mainRearDeviceId: null,
     ultrawideDeviceId: null,
     savedProfile: null,
     supportsTorch: false,
     supportsZoom: false,
     zoomRange: { min: 1, max: 4 },
+    isSwitchingLens: false,
+    zoomTrayHideTimer: null,
 
     cameraMode: 'photo',
     flashMode: 'kedip',
@@ -94,10 +102,11 @@
 
   const bufferCtx = dom.bufferCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
   const lumaCtx = dom.lumaCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  const transCtx = dom.lensTransitionCanvas.getContext('2d', { alpha: false });
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // --------------------------------------------------------------------------
-  // 0. Profil Lensa Lintas-Reload (Menggunakan Label & Indeks Stabil)
+  // 0. Profil Lensa Lintas-Reload
   // --------------------------------------------------------------------------
   function loadSavedLensProfile() {
     try {
@@ -134,12 +143,10 @@
 
       if (state.savedProfile) {
         const { mainLabel, mainIndex, ultraLabel, ultraIndex } = state.savedProfile;
-
         const matchedMain =
           (mainLabel && rearDevices.find((d) => d.label === mainLabel)) ||
           rearDevices[mainIndex] ||
           rearDevices[0];
-
         const matchedUltra =
           (ultraLabel && rearDevices.find((d) => d.label === ultraLabel)) ||
           (typeof ultraIndex === 'number' ? rearDevices[ultraIndex] : null) ||
@@ -169,7 +176,6 @@
 
   async function calibrateRearSensorsFirstTime() {
     if (state.savedProfile || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
-
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const rearDevices = getRearCameraList(devices);
@@ -188,7 +194,6 @@
 
       stopCurrentStream();
       const probed = [];
-
       for (let idx = 0; idx < rearDevices.length; idx++) {
         const dev = rearDevices[idx];
         try {
@@ -278,7 +283,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Kelipatan 16 & Kanvas Mikro 32x32 Anti-Stutter
+  // 2. Dimensi Kelipatan 16 & Kanvas Mikro 32x32
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio) {
     if (state.cameraMode === 'video') return { width: 720, height: 1280 };
@@ -322,6 +327,17 @@
       sy = Math.round((vh - sh) / 2);
     }
 
+    // Ikut terapkan digitalCropZoom jika zoom melebihi kapasitas hardware
+    const cropFactor = Math.max(1, state.digitalCropZoom);
+    if (cropFactor > 1.01) {
+      const zoomedSw = Math.round(sw / cropFactor);
+      const zoomedSh = Math.round(sh / cropFactor);
+      sx += Math.round((sw - zoomedSw) / 2);
+      sy += Math.round((sh - zoomedSh) / 2);
+      sw = zoomedSw;
+      sh = zoomedSh;
+    }
+
     targetCtx.save();
     if (state.facingMode === 'user') {
       targetCtx.translate(tw, 0);
@@ -345,7 +361,36 @@
   }
 
   // --------------------------------------------------------------------------
-  // 3. Ring-Buffer 20fps Kontinu untuk Live Photo
+  // 3. Animasi Jembatan Perpindahan Lensa Fisik (0.6x <-> 1x)
+  // --------------------------------------------------------------------------
+  function beginLensMorphOverlay(direction) {
+    const vid = dom.viewfinder;
+    const canvas = dom.lensTransitionCanvas;
+    if (!vid || vid.readyState < 2 || !vid.videoWidth) return;
+
+    canvas.width = vid.videoWidth;
+    canvas.height = vid.videoHeight;
+    transCtx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+
+    canvas.classList.remove('morph-zoom-in', 'morph-zoom-out', 'active');
+    void canvas.offsetWidth; // Force reflow
+    canvas.classList.add('active');
+    if (direction === 'in') canvas.classList.add('morph-zoom-in');
+    else canvas.classList.add('morph-zoom-out');
+  }
+
+  function finishLensMorphOverlay() {
+    const canvas = dom.lensTransitionCanvas;
+    requestAnimationFrame(() => {
+      canvas.classList.remove('active');
+      setTimeout(() => {
+        canvas.classList.remove('morph-zoom-in', 'morph-zoom-out');
+      }, 280);
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 4. Ring-Buffer 20fps Kontinu untuk Live Photo
   // --------------------------------------------------------------------------
   function startRingBuffer() {
     stopRingBuffer();
@@ -378,7 +423,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Pembukaan Kamera & Transisi Zoom Mulus (1x <-> 2x Tanpa Kedip Hitam)
+  // 5. Pembukaan Kamera & Sistem Zoom Halus (0.6x - 5.0x)
   // --------------------------------------------------------------------------
   function stopCurrentStream() {
     stopRingBuffer();
@@ -391,28 +436,27 @@
     }
   }
 
-  function isStreamAliveOnMainRear() {
+  function isStreamAliveOnSensor(targetDeviceId) {
     if (!state.stream || !state.videoTrack || state.videoTrack.readyState !== 'live') return false;
-    if (state.facingMode !== 'environment') return false;
-    if (!state.mainRearDeviceId) return true;
+    if (!targetDeviceId) return true;
     const currentId = state.videoTrack.getSettings ? state.videoTrack.getSettings().deviceId : null;
-    return currentId === state.mainRearDeviceId;
+    return currentId === targetDeviceId;
   }
 
-  async function startCamera({ deviceId = null, lensMode = null } = {}) {
-    if (lensMode) state.activeLensMode = lensMode;
+  async function startCamera({ deviceId = null, targetZoom = 1.0 } = {}) {
+    state.currentZoom = targetZoom;
     dom.cameraFallback.classList.add('hidden');
 
     if (state.facingMode === 'environment' && !deviceId) {
       await resolveRearDeviceIdsWithoutOpeningStream();
     }
 
-    let targetDeviceId = deviceId;
-    if (!targetDeviceId && state.facingMode === 'environment') {
-      if (state.activeLensMode === '0.6' && state.ultrawideDeviceId) {
-        targetDeviceId = state.ultrawideDeviceId;
+    let chosenDeviceId = deviceId;
+    if (!chosenDeviceId && state.facingMode === 'environment') {
+      if (targetZoom < 1.0 && state.ultrawideDeviceId) {
+        chosenDeviceId = state.ultrawideDeviceId;
       } else if (state.mainRearDeviceId) {
-        targetDeviceId = state.mainRearDeviceId;
+        chosenDeviceId = state.mainRearDeviceId;
       }
     }
 
@@ -422,8 +466,8 @@
       width: { ideal: 1280 },
       height: { ideal: 960 }
     };
-    if (targetDeviceId) {
-      baseConstraints.deviceId = { exact: targetDeviceId };
+    if (chosenDeviceId) {
+      baseConstraints.deviceId = { exact: chosenDeviceId };
     } else {
       baseConstraints.facingMode = { ideal: state.facingMode };
     }
@@ -450,7 +494,6 @@
     state.stream = stream;
     state.videoTrack = stream.getVideoTracks()[0] || null;
     dom.viewfinder.srcObject = stream;
-    dom.viewfinder.classList.toggle('mirrored', state.facingMode === 'user');
 
     try { await dom.viewfinder.play(); } catch {}
 
@@ -461,7 +504,7 @@
         state.videoTrack &&
         state.videoTrack.getSettings().deviceId !== state.mainRearDeviceId
       ) {
-        return startCamera({ deviceId: state.mainRearDeviceId, lensMode: state.activeLensMode });
+        return startCamera({ deviceId: state.mainRearDeviceId, targetZoom: state.currentZoom });
       }
     }
 
@@ -476,54 +519,111 @@
       }
     }
 
-    await applyLensZoomHardware(state.activeLensMode);
-    updateLensDockUI();
+    await applySmoothZoom(state.currentZoom, { instant: true });
+    updateZoomUI();
 
     state.ringBuffer = [];
     startRingBuffer();
     return true;
   }
 
-  async function applyLensZoomHardware(mode) {
+  // Fungsi utama pengatur zoom (mendukung tombol cepat, slider, maupun pinch-to-zoom)
+  async function setZoomLevel(newZoom, { animated = true, showSlider = false } = {}) {
+    if (state.isSwitchingLens) return;
+    const clampedZoom = Math.max(0.6, Math.min(5.0, Math.round(newZoom * 10) / 10));
+    const prevZoom = state.currentZoom;
+
+    if (showSlider) revealZoomSliderTemporarily();
+
+    // Cek perpindahan sensor fisik belakang: Ultrawide (< 1.0x) <-> Utama (>= 1.0x)
+    if (state.facingMode === 'environment' && state.ultrawideDeviceId && state.mainRearDeviceId) {
+      const needsUltrawide = clampedZoom < 1.0;
+      const targetSensorId = needsUltrawide ? state.ultrawideDeviceId : state.mainRearDeviceId;
+
+      if (!isStreamAliveOnSensor(targetSensorId)) {
+        state.isSwitchingLens = true;
+        try {
+          // Tampilkan animasi morph snapshot agar perpindahan 0.6x <-> 1x terasa halus!
+          beginLensMorphOverlay(needsUltrawide ? 'out' : 'in');
+          await startCamera({ deviceId: targetSensorId, targetZoom: clampedZoom });
+          finishLensMorphOverlay();
+        } finally {
+          state.isSwitchingLens = false;
+        }
+        return;
+      }
+    }
+
+    state.currentZoom = clampedZoom;
+    await applySmoothZoom(clampedZoom, { instant: !animated, prevZoom });
+    updateZoomUI();
+  }
+
+  async function applySmoothZoom(zoomValue, { instant = false } = {}) {
     if (!state.videoTrack) return;
-    const targetZoom = parseFloat(mode);
 
-    // Pastikan animasi zoom in & zoom out selalu mulus
-    dom.viewfinder.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
+    dom.viewfinder.style.transition = instant
+      ? 'none'
+      : 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)';
 
-    if (state.supportsZoom) {
-      const desiredHardwareZoom = mode === '0.6' && state.ultrawideDeviceId ? 1.0 : targetZoom;
-      const clamped = Math.max(state.zoomRange.min, Math.min(state.zoomRange.max, desiredHardwareZoom));
+    const mirrorPrefix = state.facingMode === 'user' ? 'scaleX(-1) ' : '';
+    // Jika memakai sensor fisik ultrawide untuk 0.6x, skala optik sensor itu sudah 1.0
+    const effectiveZoom = (zoomValue < 1.0 && state.ultrawideDeviceId) ? 1.0 : zoomValue;
+
+    if (state.supportsZoom && effectiveZoom >= 1.0) {
+      const hwZoom = Math.max(state.zoomRange.min, Math.min(state.zoomRange.max, effectiveZoom));
+      const leftoverDigital = effectiveZoom > hwZoom ? effectiveZoom / hwZoom : 1.0;
+      state.digitalCropZoom = leftoverDigital;
+
       try {
-        await state.videoTrack.applyConstraints({ advanced: [{ zoom: clamped }] });
-        dom.viewfinder.style.transform = state.facingMode === 'user' ? 'scaleX(-1)' : 'scale(1)';
+        await state.videoTrack.applyConstraints({ advanced: [{ zoom: hwZoom }] });
+        dom.viewfinder.style.transform = `${mirrorPrefix}scale(${leftoverDigital.toFixed(3)})`;
         return;
       } catch {}
     }
 
-    if (mode === '2.0') {
-      dom.viewfinder.style.transform = state.facingMode === 'user' ? 'scaleX(-1) scale(1.85)' : 'scale(1.85)';
+    // Fallback zoom digital mulus jika hardware zoom tidak mengekspos constraint
+    const visualScale = effectiveZoom >= 1.0 ? effectiveZoom : 1.0;
+    state.digitalCropZoom = visualScale;
+    dom.viewfinder.style.transform = `${mirrorPrefix}scale(${visualScale.toFixed(3)})`;
+  }
+
+  function updateZoomUI() {
+    const z = state.currentZoom;
+    const formatted = `${z.toFixed(1)}x`;
+
+    dom.lensStatusBadge.textContent = state.facingMode === 'user' && z === 1.0 ? 'DEPAN' : formatted;
+    dom.zoomSliderValue.textContent = z.toFixed(1);
+    dom.zoomRangeInput.value = z.toFixed(1);
+
+    // Perbarui tombol aktif & teks label dinamis ala iPhone
+    [dom.btnLens06, dom.btnLens10, dom.btnLens20].forEach((b) => b.classList.remove('active'));
+    dom.btnLens06.textContent = '0.6';
+    dom.btnLens10.textContent = '1';
+    dom.btnLens20.textContent = '2';
+
+    if (z < 1.0) {
+      dom.btnLens06.classList.add('active');
+      dom.btnLens06.textContent = `${z.toFixed(1)}x`;
+    } else if (z >= 2.0) {
+      dom.btnLens20.classList.add('active');
+      dom.btnLens20.textContent = `${z.toFixed(1)}x`;
     } else {
-      dom.viewfinder.style.transform = state.facingMode === 'user' ? 'scaleX(-1)' : 'scale(1)';
+      dom.btnLens10.classList.add('active');
+      dom.btnLens10.textContent = `${z.toFixed(1)}x`;
     }
   }
 
-  function updateLensDockUI() {
-    [dom.btnLens06, dom.btnLens10, dom.btnLens20].forEach((b) => b.classList.remove('active'));
-    if (state.activeLensMode === '0.6') {
-      dom.btnLens06.classList.add('active');
-      dom.lensStatusBadge.textContent = '0.6x';
-    } else if (state.activeLensMode === '2.0') {
-      dom.btnLens20.classList.add('active');
-      dom.lensStatusBadge.textContent = '2x';
-    } else {
-      dom.btnLens10.classList.add('active');
-      dom.lensStatusBadge.textContent = state.facingMode === 'user' ? 'DEPAN' : '1x';
-    }
+  function revealZoomSliderTemporarily() {
+    dom.zoomSliderTray.classList.remove('hidden');
+    clearTimeout(state.zoomTrayHideTimer);
+    state.zoomTrayHideTimer = setTimeout(() => {
+      dom.zoomSliderTray.classList.add('hidden');
+    }, 2600);
   }
 
   // --------------------------------------------------------------------------
-  // 5. Flash Kedip 2-Tahap iPhone + Tangkapan Puncak Cahaya
+  // 6. Flash Kedip 2-Tahap iPhone + Tangkapan Puncak Cahaya
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -565,7 +665,6 @@
       return bestPeakFrame;
     }
 
-    // Mode KEDIP (150ms pre-flash -> 380ms jeda -> 440ms main flash)
     await setTorch(true);
     await sleep(150);
     await setTorch(false);
@@ -610,7 +709,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Pengemas Android Motion Photo (.JPG)
+  // 7. Pengemas Android Motion Photo (.JPG)
   // --------------------------------------------------------------------------
   function dataUrlToUint8Array(dataUrl) {
     const base64 = dataUrl.split(',')[1];
@@ -745,7 +844,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Perekaman Mode VIDEO & Pengambilan FOTO / POTRET
+  // 8. Perekaman VIDEO & Pengambilan FOTO / POTRET
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -755,7 +854,6 @@
 
   function startVideoRecording() {
     if (!state.stream || state.isRecordingVideo) return;
-
     if (state.flashMode === 'on') setTorch(true);
 
     const mimeCandidates = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
@@ -849,7 +947,7 @@
       let finalBlob = new Blob([stillJpegBytes], { type: 'image/jpeg' });
       let mp4Url = null;
       let isMotion = false;
-      let metaText = `${state.cameraMode === 'portrait' ? 'Mode Potret' : 'Foto'} • ${size.width}×${size.height}`;
+      let metaText = `${state.cameraMode === 'portrait' ? 'Mode Potret' : 'Foto'} (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
 
       if (state.liveEnabled && state.ringBuffer.length >= 8) {
         const baseClips = state.ringBuffer.slice(-46);
@@ -896,7 +994,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 8. Pratinjau & Unduh
+  // 9. Pratinjau & Unduh
   // --------------------------------------------------------------------------
   function openPreviewModal(result) {
     if (!result) return;
@@ -954,21 +1052,52 @@
   }
 
   // --------------------------------------------------------------------------
-  // 9. Event Listeners & Pemilih Lensa 0.6x / 1x / 2x (Anti-Kedip Hitam)
+  // 10. Event Listeners (Pinch-to-Zoom, Slider Zoom, Swipe Mode, Lensa 0.6/1/2)
   // --------------------------------------------------------------------------
   function bindEvents() {
     dom.modeItems.forEach((item) => {
       item.addEventListener('click', () => switchCameraMode(item.dataset.mode));
     });
 
+    // Gesture Sentuh pada Viewfinder:
+    // - 1 Jari: Swipe pindah mode (POTRET <-> FOTO <-> VIDEO)
+    // - 2 Jari: Pinch-to-Zoom (0.6x s/d 5.0x)
     let touchStartX = 0;
-    const handleTouchStart = (e) => {
-      if (e.touches && e.touches.length === 1) touchStartX = e.touches[0].clientX;
-    };
-    const handleTouchEnd = (e) => {
+    let initialPinchDist = 0;
+    let initialPinchZoom = 1.0;
+    let wasPinching = false;
+
+    const getTouchDistance = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    dom.viewfinderStage.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 2) {
+        wasPinching = true;
+        initialPinchDist = getTouchDistance(e.touches[0], e.touches[1]);
+        initialPinchZoom = state.currentZoom;
+        revealZoomSliderTemporarily();
+      } else if (e.touches.length === 1) {
+        wasPinching = false;
+        touchStartX = e.touches[0].clientX;
+      }
+    }, { passive: true });
+
+    dom.viewfinderStage.addEventListener('touchmove', (e) => {
+      if (e.touches.length === 2 && initialPinchDist > 0) {
+        const curDist = getTouchDistance(e.touches[0], e.touches[1]);
+        const ratio = curDist / initialPinchDist;
+        const nextZoom = initialPinchZoom * ratio;
+        setZoomLevel(nextZoom, { animated: false, showSlider: true });
+      }
+    }, { passive: true });
+
+    dom.viewfinderStage.addEventListener('touchend', (e) => {
+      if (wasPinching) {
+        if (e.touches.length === 0) wasPinching = false;
+        return;
+      }
       if (!e.changedTouches || e.changedTouches.length !== 1) return;
       const dx = e.changedTouches[0].clientX - touchStartX;
-      if (Math.abs(dx) < 42) return;
+      if (Math.abs(dx) < 46) return;
 
       const order = ['portrait', 'photo', 'video'];
       const curIdx = order.indexOf(state.cameraMode);
@@ -977,12 +1106,52 @@
       } else if (dx > 0 && curIdx > 0) {
         switchCameraMode(order[curIdx - 1]);
       }
-    };
+    }, { passive: true });
 
-    dom.modeCarousel.addEventListener('touchstart', handleTouchStart, { passive: true });
-    dom.modeCarousel.addEventListener('touchend', handleTouchEnd, { passive: true });
-    dom.viewfinderStage.addEventListener('touchstart', handleTouchStart, { passive: true });
-    dom.viewfinderStage.addEventListener('touchend', handleTouchEnd, { passive: true });
+    // Swipe pada Carousel Mode Bawah
+    let modeTouchX = 0;
+    dom.modeCarousel.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) modeTouchX = e.touches[0].clientX;
+    }, { passive: true });
+    dom.modeCarousel.addEventListener('touchend', (e) => {
+      if (e.changedTouches.length !== 1) return;
+      const dx = e.changedTouches[0].clientX - modeTouchX;
+      if (Math.abs(dx) < 36) return;
+      const order = ['portrait', 'photo', 'video'];
+      const curIdx = order.indexOf(state.cameraMode);
+      if (dx < 0 && curIdx < order.length - 1) switchCameraMode(order[curIdx + 1]);
+      else if (dx > 0 && curIdx > 0) switchCameraMode(order[curIdx - 1]);
+    }, { passive: true });
+
+    // Slider Zoom Interaktif
+    dom.zoomRangeInput.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      setZoomLevel(val, { animated: false, showSlider: true });
+    });
+
+    // Tekan-tahan pada dock lensa untuk membuka slider zoom halus
+    let dockHoldTimer = null;
+    dom.iosLensDock.addEventListener('pointerdown', () => {
+      dockHoldTimer = setTimeout(() => revealZoomSliderTemporarily(), 260);
+    });
+    dom.iosLensDock.addEventListener('pointerup', () => clearTimeout(dockHoldTimer));
+    dom.iosLensDock.addEventListener('pointerleave', () => clearTimeout(dockHoldTimer));
+
+    // Tombol Lensa 0.6x / 1x / 2x dengan animasi mulus
+    dom.btnLens06.addEventListener('click', () => {
+      if (state.facingMode !== 'environment') return;
+      setZoomLevel(0.6, { animated: true, showSlider: false });
+    });
+
+    dom.btnLens10.addEventListener('click', () => {
+      if (state.facingMode !== 'environment') return;
+      setZoomLevel(1.0, { animated: true, showSlider: false });
+    });
+
+    dom.btnLens20.addEventListener('click', () => {
+      if (state.facingMode !== 'environment') return;
+      setZoomLevel(2.0, { animated: true, showSlider: false });
+    });
 
     dom.btnFlash.addEventListener('click', () => {
       const order = ['kedip', 'on', 'off'];
@@ -1013,73 +1182,16 @@
       if (state.liveEnabled) startRingBuffer();
     });
 
-    // Tombol 0.6x -> Ultrawide (sensor fisik terpisah)
-    dom.btnLens06.addEventListener('click', async () => {
-      if (state.facingMode !== 'environment') return;
-      if (state.activeLensMode === '0.6') return;
-
-      if (state.ultrawideDeviceId) {
-        await startCamera({ deviceId: state.ultrawideDeviceId, lensMode: '0.6' });
-      } else {
-        state.activeLensMode = '0.6';
-        await applyLensZoomHardware('0.6');
-        updateLensDockUI();
-      }
-    });
-
-    // Tombol 1x -> Zoom out mulus jika sudah di lensa utama (tanpa restart stream!)
-    dom.btnLens10.addEventListener('click', async () => {
-      if (state.facingMode !== 'environment') return;
-      if (state.activeLensMode === '1.0') return;
-
-      if (isStreamAliveOnMainRear()) {
-        state.activeLensMode = '1.0';
-        await applyLensZoomHardware('1.0');
-        updateLensDockUI();
-        return;
-      }
-
-      if (state.mainRearDeviceId) {
-        await startCamera({ deviceId: state.mainRearDeviceId, lensMode: '1.0' });
-      } else {
-        state.activeLensMode = '1.0';
-        await applyLensZoomHardware('1.0');
-        updateLensDockUI();
-      }
-    });
-
-    // Tombol 2x -> Zoom in mulus jika sudah di lensa utama (tanpa restart stream!)
-    dom.btnLens20.addEventListener('click', async () => {
-      if (state.facingMode !== 'environment') return;
-      if (state.activeLensMode === '2.0') return;
-
-      if (isStreamAliveOnMainRear()) {
-        state.activeLensMode = '2.0';
-        await applyLensZoomHardware('2.0');
-        updateLensDockUI();
-        return;
-      }
-
-      if (state.mainRearDeviceId) {
-        await startCamera({ deviceId: state.mainRearDeviceId, lensMode: '2.0' });
-      } else {
-        state.activeLensMode = '2.0';
-        await applyLensZoomHardware('2.0');
-        updateLensDockUI();
-      }
-    });
-
     dom.btnFlipCamera.addEventListener('click', async () => {
       state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
-      state.activeLensMode = '1.0';
       await startCamera({
         deviceId: state.facingMode === 'environment' ? state.mainRearDeviceId : null,
-        lensMode: '1.0'
+        targetZoom: 1.0
       });
     });
 
     dom.viewfinderStage.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
+      if (e.target.closest('button') || e.target.closest('#zoomSliderTray')) return;
       const rect = dom.viewfinderStage.getBoundingClientRect();
       dom.focusRing.style.left = `${e.clientX - rect.left}px`;
       dom.focusRing.style.top = `${e.clientY - rect.top}px`;
@@ -1101,7 +1213,7 @@
       state.savedProfile = null;
       state.mainRearDeviceId = null;
       state.ultrawideDeviceId = null;
-      startCamera();
+      startCamera({ targetZoom: 1.0 });
     });
 
     dom.btnLastPhoto.addEventListener('click', () => {
@@ -1141,6 +1253,6 @@
     loadSavedLensProfile();
     switchCameraMode('photo');
     bindEvents();
-    startCamera();
+    startCamera({ targetZoom: 1.0 });
   });
 })();
