@@ -28,6 +28,7 @@
 
   const dom = {
     retinaFlashOverlay: document.getElementById('retinaFlashOverlay'),
+    cameraShell: document.getElementById('cameraShell'),
     btnFlash: document.getElementById('btnFlash'),
     flashPickerTray: document.getElementById('flashPickerTray'),
     flashOptBtns: Array.from(document.querySelectorAll('.flash-opt-btn')),
@@ -725,6 +726,7 @@
       btn.classList.toggle('active', btn.dataset.mode === mode);
     });
 
+    if (dom.cameraShell) dom.cameraShell.dataset.cameraMode = mode;
     dom.viewfinderStage.dataset.cameraMode = mode;
     dom.btnShutter.dataset.mode = mode;
 
@@ -1911,6 +1913,7 @@
       dom.btnRatio.dataset.ratio = next;
       dom.ratioLabel.textContent = labels[next];
       dom.viewfinderStage.dataset.ratio = next;
+      if (dom.cameraShell) dom.cameraShell.dataset.ratio = next;
     });
 
     // Buka/tutup modal pengaturan + toggle 3 fitur
