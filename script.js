@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + 2.5s Fluid Live Photo & Dual-Flash
+   MyJepret — Mesin Kamera iPhone UI + 3.0s Fluid Live Photo & Natural Flash
    ========================================================================== */
 
 (() => {
@@ -97,13 +97,14 @@
     videoTimerInterval: null,
     videoSeconds: 0,
 
-    // Live Photo 2.5 Detik (30 frame pra-shutter + 30 frame saat/pasca-shutter @ 24fps)
+    // Live Photo ~3.0 Detik (36 frame pra-shutter + 36 frame saat/pasca-shutter @ 24fps)
     liveRaf: null,
     lastSampleTs: 0,
-    preBuffer: [],       // Maks 30 ImageBitmap (~1.25 detik sebelum shutter)
-    postFrames: [],      // Maks 30 ImageBitmap (~1.25 detik saat flash & setelah shutter)
+    preBuffer: [],       // Maks 36 ImageBitmap (~1.5 detik sebelum shutter)
+    postFrames: [],      // Maks 36 ImageBitmap (~1.5 detik saat flash & setelah shutter)
     isCollectingPost: false,
     liveFps: 24,
+    peakFrameOffset: 15,
 
     lastResult: null
   };
@@ -323,7 +324,7 @@
     if (state.cameraMode === 'video') return { width: 720, height: 1280 };
     if (ratio === '1:1') return { width: 640, height: 640 };
     if (ratio === '9:16') return { width: 576, height: 1024 };
-    return { width: 640, height: 848 }; // Rasio 3:4 kelipatan 16 (cepat di-encode & tajam)
+    return { width: 640, height: 848 };
   }
 
   function computeMicroLumaScore(sourceCanvas) {
@@ -426,7 +427,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Circular ImageBitmap Sampler (1.25s Pra-Shutter + 1.25s Pasca-Shutter = 2.5s)
+  // 4. Circular ImageBitmap Sampler (1.5s Pra-Shutter + 1.5s Pasca-Shutter = 3.0s)
   // --------------------------------------------------------------------------
   function closeBitmaps(list) {
     for (const bmp of list) {
@@ -469,14 +470,14 @@
           }
 
           if (state.isCollectingPost) {
-            if (state.postFrames.length < 30) {
+            if (state.postFrames.length < 36) {
               state.postFrames.push(bmp);
             } else {
               bmp.close();
             }
           } else {
             state.preBuffer.push(bmp);
-            while (state.preBuffer.length > 30) {
+            while (state.preBuffer.length > 36) {
               const old = state.preBuffer.shift();
               if (old) old.close();
             }
@@ -779,7 +780,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Dual-Pulse Flash Cepat + Perekaman Pasca-Shutter (Total Live ~2.5 Detik)
+  // 6. Ritme Flash Alami + Perekaman Pasca-Shutter (Total Live ~3.0 Detik)
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -813,43 +814,48 @@
 
     // 1. Tanpa Flash
     if (!canUseFlash) {
+      state.peakFrameOffset = 2;
       const shot = snapFastStillDataUrl(isPortrait);
-      if (state.liveEnabled) await sleep(900); // Rekam gerakan pasca-shutter ~0.9s
+      if (state.liveEnabled) await sleep(1450); // Genap ~3.0 detik total dengan preBuffer
       return shot ? shot.dataUrl : null;
     }
 
     // 2. Flash ON
     if (state.flashMode === 'on') {
       await setTorch(true);
-      await sleep(220);
+      await sleep(260);
+      state.peakFrameOffset = Math.max(1, state.postFrames.length);
       const shot1 = snapFastStillDataUrl(isPortrait);
-      await sleep(50);
+      await sleep(55);
       const shot2 = snapFastStillDataUrl(isPortrait);
+      await sleep(50);
       await setTorch(false);
-      if (state.liveEnabled) await sleep(650);
+      if (state.liveEnabled) await sleep(1100);
       if (shot1 && shot2) return shot2.luma >= shot1.luma ? shot2.dataUrl : shot1.dataUrl;
       return (shot2 || shot1)?.dataUrl || null;
     }
 
-    // 3. Flash KEDIP (Cepat & Alami: Kedip 140ms -> Jeda 180ms -> Main Flash 260ms -> Post-motion)
+    // 3. Flash KEDIP (Ritme Alami & Mantap: Kedip 200ms -> Jeda 240ms -> Main Flash 340ms)
     await setTorch(true);
-    await sleep(140);
+    await sleep(200);
     await setTorch(false);
 
-    await sleep(180);
+    await sleep(240);
 
     await setTorch(true);
-    await sleep(190); // Tepat saat LED menyala penuh
+    await sleep(240); // LED menyala terang penuh dan stabil di cermin
 
+    state.peakFrameOffset = Math.max(1, state.postFrames.length);
     const shotA = snapFastStillDataUrl(isPortrait);
-    await sleep(45);
+    await sleep(50);
     const shotB = snapFastStillDataUrl(isPortrait);
+    await sleep(50);
 
     await setTorch(false);
 
-    // Rekam ~0.65 detik gerakan alami setelah flash padam agar total durasi Live Photo ~2.5 detik
+    // Rekam ~0.72 detik gerakan alami setelah flash mati supaya total klip genap ~3.0 detik
     if (state.liveEnabled) {
-      await sleep(650);
+      await sleep(720);
     }
 
     if (shotA && shotB) {
@@ -859,7 +865,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Pengemas Android Motion Photo (.JPG) 2.5 Detik (24fps Hardware Encode)
+  // 7. Pengemas Android Motion Photo (.JPG) 3.0 Detik (24fps Hardware Encode)
   // --------------------------------------------------------------------------
   function dataUrlToUint8Array(dataUrl) {
     const base64 = dataUrl.split(',')[1];
@@ -1108,7 +1114,7 @@
     state.isCapturing = true;
     dom.btnShutter.classList.add('capturing');
 
-    // Mulai rekam frame pasca-shutter untuk melengkapi total durasi ~2.5 detik
+    // Mulai rekam frame pasca-shutter untuk melengkapi total durasi ~3.0 detik
     closeBitmaps(state.postFrames);
     state.isCollectingPost = state.liveEnabled;
 
@@ -1128,7 +1134,7 @@
       let metaText = `${state.cameraMode === 'portrait' ? 'Mode Potret' : 'Foto'} (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
 
       const combinedBitmaps = [...state.preBuffer, ...state.postFrames];
-      if (state.liveEnabled && combinedBitmaps.length >= 12) {
+      if (state.liveEnabled && combinedBitmaps.length >= 16) {
         const isPortrait = state.cameraMode === 'portrait';
         const mp4Bytes = await encodeBitmapsToMp4(
           combinedBitmaps,
@@ -1139,8 +1145,7 @@
         );
 
         if (mp4Bytes) {
-          // Titik kunci (Cover Photo) berada di momen puncak flash (~frame ke-11 setelah preBuffer)
-          const keyIndex = Math.min(combinedBitmaps.length - 1, state.preBuffer.length + 10);
+          const keyIndex = Math.min(combinedBitmaps.length - 1, state.preBuffer.length + state.peakFrameOffset);
           const presentationTimestampUs = Math.round((keyIndex * 1_000_000) / state.liveFps);
           const durationSec = (combinedBitmaps.length / state.liveFps).toFixed(1);
 
