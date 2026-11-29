@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Hardware-Smooth Live Photo & Peak-Flash
+   MyJepret — Mesin Kamera iPhone UI + Video 9:16 Cropped & Hardware Live Photo
    ========================================================================== */
 
 (() => {
@@ -107,7 +107,8 @@
     galleryEmptyState: document.getElementById('galleryEmptyState'),
     galleryGridContainer: document.getElementById('galleryGridContainer'),
 
-    bufferCanvas: document.getElementById('bufferCanvas')
+    bufferCanvas: document.getElementById('bufferCanvas'),
+    videoRecordCanvas: document.getElementById('videoRecordCanvas')
   };
 
   // Kanvas mikro 16x16 untuk mengevaluasi kecerahan ambient & puncak terang flash
@@ -154,6 +155,9 @@
     mediaRecorder: null,
     recordedChunks: [],
     videoTimerInterval: null,
+    videoRenderRaf: null,
+    videoRenderInterval: null,
+    videoCanvasStream: null,
     videoSeconds: 0,
 
     // State Galeri Lokal
@@ -164,6 +168,7 @@
 
   const bufferCtx = dom.bufferCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
   const transCtx = dom.lensTransitionCanvas.getContext('2d', { alpha: false });
+  const videoRecordCtx = dom.videoRecordCanvas ? dom.videoRecordCanvas.getContext('2d', { alpha: false }) : null;
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -713,7 +718,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 1. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2) + Blur Transisi
+  // 1. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2) + Blur & Geser Carousel
   // --------------------------------------------------------------------------
   function triggerModeBlurTransition() {
     if (modeBlurTimer) {
@@ -798,10 +803,10 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Foto Statik Full HD & Pengukur Kecerahan
+  // 2. Dimensi Foto & Video Murni (1080x1920 untuk Video 9:16) & Pengukur Cahaya
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio) {
-    if (state.cameraMode === 'video') return { width: 1088, height: 1920 };
+    if (state.cameraMode === 'video') return { width: 1080, height: 1920 };
     if (ratio === '1:1') return { width: 1088, height: 1088 };
     if (ratio === '9:16') return { width: 864, height: 1536 };
     return { width: 1088, height: 1440 };
@@ -1208,7 +1213,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Hardware Live Photo Recorder & Ritme Kedip Flash (Tidak Diubah)
+  // 5. Hardware Live Photo Recorder & Ritme Kedip Flash
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -1350,12 +1355,29 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Perekaman VIDEO & Pengambilan FOTO / POTRET (Langsung Masuk Galeri)
+  // 6. Perekaman VIDEO Murni 9:16 (1080x1920) & Pengambilan FOTO / POTRET
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
     const p = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  }
+
+  function cleanupVideoCanvasPipeline() {
+    if (state.videoRenderRaf) {
+      cancelAnimationFrame(state.videoRenderRaf);
+      state.videoRenderRaf = null;
+    }
+    if (state.videoRenderInterval) {
+      clearInterval(state.videoRenderInterval);
+      state.videoRenderInterval = null;
+    }
+    if (state.videoCanvasStream) {
+      state.videoCanvasStream.getTracks().forEach((t) => {
+        try { t.stop(); } catch {}
+      });
+      state.videoCanvasStream = null;
+    }
   }
 
   async function startVideoRecording() {
@@ -1376,7 +1398,25 @@
       state.audioStream = null;
     }
 
-    const recordStream = new MediaStream([...state.stream.getVideoTracks(), ...audioTracks]);
+    // Siapkan kanvas perekaman 9:16 (1080x1920) agar hasil video tidak menjadi 3:4
+    const vidSize = getAlignedCaptureSize('9:16');
+    const recCanvas = dom.videoRecordCanvas;
+    recCanvas.width = vidSize.width;
+    recCanvas.height = vidSize.height;
+    drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
+
+    const targetFps = state.videoTargetFps;
+    state.videoCanvasStream = recCanvas.captureStream(targetFps);
+    const canvasVideoTrack = state.videoCanvasStream.getVideoTracks()[0];
+
+    // Loop render frame ter-crop 9:16 berkesinambungan (rAF + interval cadangan)
+    const renderFrame = () => {
+      if (!state.isRecordingVideo) return;
+      drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
+      state.videoRenderRaf = requestAnimationFrame(renderFrame);
+    };
+
+    const recordStream = new MediaStream([canvasVideoTrack, ...audioTracks]);
 
     const mimeCandidates = [
       'video/mp4;codecs=avc1,mp4a.40.2',
@@ -1386,7 +1426,7 @@
       'video/webm'
     ];
     const supportedMime = mimeCandidates.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
-    const targetBitrate = state.videoTargetFps === 60 ? 16_000_000 : 12_000_000;
+    const targetBitrate = targetFps === 60 ? 16_000_000 : 12_000_000;
 
     state.recordedChunks = [];
     try {
@@ -1394,6 +1434,7 @@
       if (supportedMime) options.mimeType = supportedMime;
       state.mediaRecorder = new MediaRecorder(recordStream, options);
     } catch {
+      cleanupVideoCanvasPipeline();
       return;
     }
 
@@ -1402,6 +1443,7 @@
     };
 
     state.mediaRecorder.onstop = async () => {
+      cleanupVideoCanvasPipeline();
       setTorch(false);
       if (state.audioStream) {
         state.audioStream.getTracks().forEach((t) => {
@@ -1414,10 +1456,9 @@
       const ext = isMp4 ? 'mp4' : 'webm';
       const blob = new Blob(state.recordedChunks, { type: state.mediaRecorder.mimeType || 'video/mp4' });
 
-      const vidSize = getAlignedCaptureSize('9:16');
       dom.bufferCanvas.width = vidSize.width;
       dom.bufferCanvas.height = vidSize.height;
-      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, false);
+      bufferCtx.drawImage(recCanvas, 0, 0);
       const thumbDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.92);
       const compactThumbUrl = createCompactThumbnailFromCanvas(dom.bufferCanvas) || thumbDataUrl;
 
@@ -1433,7 +1474,7 @@
         isMotion: false,
         isPureVideo: true,
         badgeText: 'VID',
-        metaText: `Video MyJepret FHD (${ext.toUpperCase()}) • ${(blob.size / (1024 * 1024)).toFixed(2)} MB`
+        metaText: `Video MyJepret 9:16 FHD (${ext.toUpperCase()}) • ${(blob.size / (1024 * 1024)).toFixed(2)} MB`
       };
 
       await saveMediaToLocalGallery(record);
@@ -1445,6 +1486,13 @@
     dom.btnShutter.classList.add('recording');
     dom.videoTimerPill.classList.add('recording');
     dom.videoTimerText.textContent = '00:00';
+
+    state.videoRenderRaf = requestAnimationFrame(renderFrame);
+    state.videoRenderInterval = setInterval(() => {
+      if (state.isRecordingVideo) {
+        drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
+      }
+    }, Math.round(1000 / targetFps));
 
     state.videoTimerInterval = setInterval(() => {
       state.videoSeconds += 1;
@@ -1944,6 +1992,7 @@
     // Buka/tutup modal pengaturan + toggle 3 fitur
     dom.btnSettings.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (state.isRecordingVideo) return;
       triggerHaptic(10);
       dom.flashPickerTray.classList.add('hidden');
       dom.settingsModal.classList.remove('hidden');
