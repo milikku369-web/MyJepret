@@ -31,7 +31,6 @@
         <span id="flashLabel" class="ios-tiny-tag">KEDIP</span>
       </button>
 
-      <!-- Timer Video (Muncul di Mode VIDEO) / Chevron Tengah -->
       <div id="videoTimerPill" class="ios-timer-pill hidden">
         <span class="rec-dot"></span>
         <span id="videoTimerText">00:00</span>
@@ -54,7 +53,10 @@
     <section id="viewfinderStage" class="ios-viewfinder-stage" data-ratio="3:4" data-camera-mode="photo">
       <video id="viewfinder" autoplay playsinline muted></video>
 
-      <!-- Lapisan Efek Potret (Vignette Depth & Blur Pinggir Halus) -->
+      <!-- Kanvas Jembatan Animasi Perpindahan Lensa Fisik (0.6x <-> 1x) -->
+      <canvas id="lensTransitionCanvas" class="lens-transition-canvas" aria-hidden="true"></canvas>
+
+      <!-- Lapisan Efek Potret -->
       <div id="portraitDepthOverlay" class="portrait-depth-overlay hidden" aria-hidden="true"></div>
 
       <!-- Grid Komposisi iOS -->
@@ -67,17 +69,30 @@
 
       <!-- Indikator Status Melayang -->
       <div class="ios-floating-badges">
-        <span id="lensStatusBadge" class="ios-status-pill">1x</span>
+        <span id="lensStatusBadge" class="ios-status-pill">1.0x</span>
         <span id="recBufferBadge" class="ios-status-pill live-on">LIVE</span>
       </div>
 
-      <!-- Label Mode Potret ala iPhone ("CAHAYA ALAMI") -->
+      <!-- Label Mode Potret ala iPhone -->
       <div id="portraitLightingBadge" class="ios-portrait-badge hidden">
         CAHAYA ALAMI
       </div>
 
-      <!-- Pemilih Lensa Melayang di Bawah Viewfinder (0.6x • 1x • 2x) -->
-      <div class="ios-lens-dock" role="group" aria-label="Pilihan Lensa">
+      <!-- Slider Pengukur Zoom Halus ala iPhone (Muncul saat Pinch / Geser Lensa) -->
+      <div id="zoomSliderTray" class="ios-zoom-slider-tray hidden" aria-label="Pengatur Zoom">
+        <div class="zoom-readout"><span id="zoomSliderValue">1.0</span>x</div>
+        <input id="zoomRangeInput" type="range" min="0.6" max="5.0" step="0.1" value="1.0" />
+        <div class="zoom-ticks">
+          <span>0.6x</span>
+          <span>1x</span>
+          <span>2x</span>
+          <span>3x</span>
+          <span>5x</span>
+        </div>
+      </div>
+
+      <!-- Pemilih Lensa Melayang di Bawah Viewfinder (0.6 • 1x • 2) -->
+      <div id="iosLensDock" class="ios-lens-dock" role="group" aria-label="Pilihan Lensa">
         <button id="btnLens06" class="ios-lens-circle" type="button" data-zoom="0.6">0.6</button>
         <button id="btnLens10" class="ios-lens-circle active" type="button" data-zoom="1.0">1x</button>
         <button id="btnLens20" class="ios-lens-circle" type="button" data-zoom="2.0">2</button>
