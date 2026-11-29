@@ -1,6 +1,6 @@
 /* ==========================================================================
    MyJepret — Mesin Kamera iPhone UI (POTRET • FOTO • VIDEO + Motion Photo)
-   Zero-Blink Reload: Langsung Buka Lensa Utama 1x Tanpa Ganti Stream
+   Smooth Zoom 1x <-> 2x Tanpa Restart Stream + Zero-Blink Reload
    ========================================================================== */
 
 (() => {
@@ -67,7 +67,7 @@
     activeLensMode: '1.0',
     mainRearDeviceId: null,
     ultrawideDeviceId: null,
-    savedProfile: null, // { mainLabel, mainIndex, ultraLabel, ultraIndex }
+    savedProfile: null,
     supportsTorch: false,
     supportsZoom: false,
     zoomRange: { min: 1, max: 4 },
@@ -125,13 +125,11 @@
     });
   }
 
-  // Mencocokkan deviceId sesi saat ini tanpa membuka stream terlebih dahulu (Zero-Blink!)
   async function resolveRearDeviceIdsWithoutOpeningStream() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return false;
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const rearDevices = getRearCameraList(devices);
-      // Jika izin kamera belum pernah diberikan, label akan kosong ("")
       if (rearDevices.length === 0 || !rearDevices[0].label) return false;
 
       if (state.savedProfile) {
@@ -153,7 +151,6 @@
         return Boolean(state.mainRearDeviceId);
       }
 
-      // Jika belum ada profil tersimpan, pilih berdasarkan label standar Camera2 Android
       const byLabelMain =
         rearDevices.find((d) => /camera2\s*0|back\s*0/i.test(d.label) && !/ultra/i.test(d.label)) ||
         rearDevices[0];
@@ -170,7 +167,6 @@
     }
   }
 
-  // Kalibrasi mendalam sekali saja saat pertama kali dipakai (sebelum profil tersimpan)
   async function calibrateRearSensorsFirstTime() {
     if (state.savedProfile || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
 
@@ -382,7 +378,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Pembukaan Kamera Langsung ke Lensa Utama 1x (Tanpa Kedip Hitam)
+  // 4. Pembukaan Kamera & Transisi Zoom Mulus (1x <-> 2x Tanpa Kedip Hitam)
   // --------------------------------------------------------------------------
   function stopCurrentStream() {
     stopRingBuffer();
@@ -395,12 +391,18 @@
     }
   }
 
+  function isStreamAliveOnMainRear() {
+    if (!state.stream || !state.videoTrack || state.videoTrack.readyState !== 'live') return false;
+    if (state.facingMode !== 'environment') return false;
+    if (!state.mainRearDeviceId) return true;
+    const currentId = state.videoTrack.getSettings ? state.videoTrack.getSettings().deviceId : null;
+    return currentId === state.mainRearDeviceId;
+  }
+
   async function startCamera({ deviceId = null, lensMode = null } = {}) {
     if (lensMode) state.activeLensMode = lensMode;
     dom.cameraFallback.classList.add('hidden');
 
-    // Langkah kunci anti-kedip saat reload:
-    // Resolusi deviceId terbaru dari label/indeks tersimpan SEBELUM membuka stream apa pun!
     if (state.facingMode === 'environment' && !deviceId) {
       await resolveRearDeviceIdsWithoutOpeningStream();
     }
@@ -452,7 +454,6 @@
 
     try { await dom.viewfinder.play(); } catch {}
 
-    // Hanya dijalankan 1x seumur hidup saat profil lensa belum pernah dikalibrasi
     if (state.facingMode === 'environment' && !state.savedProfile) {
       await calibrateRearSensorsFirstTime();
       if (
@@ -486,6 +487,9 @@
   async function applyLensZoomHardware(mode) {
     if (!state.videoTrack) return;
     const targetZoom = parseFloat(mode);
+
+    // Pastikan animasi zoom in & zoom out selalu mulus
+    dom.viewfinder.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
 
     if (state.supportsZoom) {
       const desiredHardwareZoom = mode === '0.6' && state.ultrawideDeviceId ? 1.0 : targetZoom;
@@ -950,7 +954,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 9. Event Listeners & Pemilih Lensa 0.6x / 1x / 2x
+  // 9. Event Listeners & Pemilih Lensa 0.6x / 1x / 2x (Anti-Kedip Hitam)
   // --------------------------------------------------------------------------
   function bindEvents() {
     dom.modeItems.forEach((item) => {
@@ -1009,9 +1013,11 @@
       if (state.liveEnabled) startRingBuffer();
     });
 
-    // Tombol 0.6x -> Ultrawide
+    // Tombol 0.6x -> Ultrawide (sensor fisik terpisah)
     dom.btnLens06.addEventListener('click', async () => {
       if (state.facingMode !== 'environment') return;
+      if (state.activeLensMode === '0.6') return;
+
       if (state.ultrawideDeviceId) {
         await startCamera({ deviceId: state.ultrawideDeviceId, lensMode: '0.6' });
       } else {
@@ -1021,9 +1027,18 @@
       }
     });
 
-    // Tombol 1x -> Lensa Utama
+    // Tombol 1x -> Zoom out mulus jika sudah di lensa utama (tanpa restart stream!)
     dom.btnLens10.addEventListener('click', async () => {
       if (state.facingMode !== 'environment') return;
+      if (state.activeLensMode === '1.0') return;
+
+      if (isStreamAliveOnMainRear()) {
+        state.activeLensMode = '1.0';
+        await applyLensZoomHardware('1.0');
+        updateLensDockUI();
+        return;
+      }
+
       if (state.mainRearDeviceId) {
         await startCamera({ deviceId: state.mainRearDeviceId, lensMode: '1.0' });
       } else {
@@ -1033,11 +1048,19 @@
       }
     });
 
-    // Tombol 2x -> Lensa Utama dengan Zoom 2x
+    // Tombol 2x -> Zoom in mulus jika sudah di lensa utama (tanpa restart stream!)
     dom.btnLens20.addEventListener('click', async () => {
       if (state.facingMode !== 'environment') return;
-      const activeId = state.videoTrack ? state.videoTrack.getSettings().deviceId : null;
-      if (state.mainRearDeviceId && activeId !== state.mainRearDeviceId) {
+      if (state.activeLensMode === '2.0') return;
+
+      if (isStreamAliveOnMainRear()) {
+        state.activeLensMode = '2.0';
+        await applyLensZoomHardware('2.0');
+        updateLensDockUI();
+        return;
+      }
+
+      if (state.mainRearDeviceId) {
         await startCamera({ deviceId: state.mainRearDeviceId, lensMode: '2.0' });
       } else {
         state.activeLensMode = '2.0';
