@@ -11,10 +11,25 @@
   const DB_VERSION = 1;
   const STORE_NAME = 'mediaBlobs';
 
+  const FLASH_ICONS = {
+    off: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+      <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
+      <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    </svg>`,
+    auto: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+      <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
+      <text x="16.2" y="21" fill="currentColor" font-size="8.5" font-weight="800" font-family="system-ui, sans-serif">A</text>
+    </svg>`,
+    on: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+      <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
+    </svg>`
+  };
+
   const dom = {
     retinaFlashOverlay: document.getElementById('retinaFlashOverlay'),
     btnFlash: document.getElementById('btnFlash'),
-    flashLabel: document.getElementById('flashLabel'),
+    flashPickerTray: document.getElementById('flashPickerTray'),
+    flashOptBtns: Array.from(document.querySelectorAll('.flash-opt-btn')),
     videoTimerPill: document.getElementById('videoTimerPill'),
     videoTimerText: document.getElementById('videoTimerText'),
     btnVideoFps: document.getElementById('btnVideoFps'),
@@ -84,7 +99,7 @@
     bufferCanvas: document.getElementById('bufferCanvas')
   };
 
-  // Kanvas mikro 16x16 untuk mengevaluasi puncak terang flash pada kandidat foto statik
+  // Kanvas mikro 16x16 untuk mengevaluasi kecerahan ambient & puncak terang flash
   const microEvalCanvas = document.createElement('canvas');
   microEvalCanvas.width = 16;
   microEvalCanvas.height = 16;
@@ -108,7 +123,7 @@
     zoomTrayHideTimer: null,
 
     cameraMode: 'photo',
-    flashMode: 'kedip',
+    flashMode: 'auto', // 'off' | 'auto' | 'on' (mode 'on' menjalankan ritme kedip flash)
     liveEnabled: true,
     aspectRatio: '3:4',
     videoTargetFps: 30,
@@ -642,14 +657,14 @@
       });
     } catch {}
 
-    dom.videoFpsLabel.textContent = `FHD • ${state.videoTargetFps}`;
+    dom.videoFpsLabel.textContent = String(state.videoTargetFps);
     if (state.cameraMode === 'video') {
       dom.recBufferBadge.textContent = `FHD ${state.videoTargetFps}`;
     }
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Foto Statik Full HD & Pemotongan Frame Tajam
+  // 2. Dimensi Foto Statik Full HD & Pengukur Kecerahan
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio) {
     if (state.cameraMode === 'video') return { width: 1088, height: 1920 };
@@ -668,6 +683,18 @@
       sum += y + (y > 220 ? (y - 220) * 4 : 0);
     }
     return sum / 256;
+  }
+
+  function measureAmbientSceneBrightness() {
+    const vid = dom.viewfinder;
+    if (!vid || vid.readyState < 2 || !vid.videoWidth) return 128;
+    microEvalCtx.drawImage(vid, 0, 0, 16, 16);
+    const data = microEvalCtx.getImageData(0, 0, 16, 16).data;
+    let lumaSum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      lumaSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    }
+    return lumaSum / 256;
   }
 
   function drawCroppedVideoFrame(targetCanvas, targetCtx, applyPortraitVignette = false) {
@@ -754,7 +781,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Pembukaan Kamera Full HD Seimbang & Sistem Animasi Zoom Halus
+  // 4. Pembukaan Kamera Full HD Seimbang & Kontrol UI Tombol Flash Bulat
   // --------------------------------------------------------------------------
   function stopCurrentStream() {
     if (state.stream) {
@@ -773,6 +800,16 @@
     return currentId === targetDeviceId;
   }
 
+  function setFlashModeUI(newMode) {
+    state.flashMode = newMode;
+    dom.btnFlash.dataset.mode = newMode;
+    dom.btnFlash.innerHTML = FLASH_ICONS[newMode] || FLASH_ICONS.auto;
+    dom.flashOptBtns.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.flashVal === newMode);
+    });
+    updateFlashButtonAvailability();
+  }
+
   function updateFlashButtonAvailability() {
     const isUltrawideActive = state.facingMode === 'environment' && state.currentZoom < 0.98;
     const flashUnavailable = isUltrawideActive || (state.facingMode === 'environment' && !state.supportsTorch);
@@ -782,9 +819,8 @@
 
     if (flashUnavailable) {
       dom.btnFlash.classList.remove('active');
-      dom.flashLabel.textContent = 'N/A';
+      dom.flashPickerTray.classList.add('hidden');
     } else {
-      dom.flashLabel.textContent = state.flashMode.toUpperCase();
       dom.btnFlash.classList.toggle('active', state.flashMode !== 'off');
     }
   }
@@ -1038,7 +1074,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Hardware Live Photo Recorder (Zero-Freeze) + Peak-Flash Still Capture
+  // 5. Hardware Live Photo Recorder & Ritme Kedip Flash (Tidak Diubah)
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -1190,6 +1226,7 @@
 
   async function startVideoRecording() {
     if (!state.stream || state.isRecordingVideo) return;
+    dom.flashPickerTray.classList.add('hidden');
 
     if (state.flashMode === 'on' && !dom.btnFlash.disabled) {
       setTorch(true);
@@ -1295,6 +1332,7 @@
 
   async function handlePhotoOrPortraitCapture() {
     if (state.isCapturing) return;
+    dom.flashPickerTray.classList.add('hidden');
     state.isCapturing = true;
     dom.btnShutter.classList.add('capturing');
 
@@ -1303,10 +1341,23 @@
     dom.bufferCanvas.height = size.height;
     const isPortrait = state.cameraMode === 'portrait';
 
-    const canUseFlash =
-      state.flashMode !== 'off' &&
+    const hardwareCapable =
       !dom.btnFlash.disabled &&
       (state.facingMode === 'user' || state.supportsTorch);
+
+    // Evaluasi mode flash:
+    // - 'off'  -> tidak menyala
+    // - 'auto' -> cek kecerahan scene (gelap < 88 luma = nyala kedip, terang = mati)
+    // - 'on'   -> langsung nyala memakai ritme kedip yang sudah dikunci
+    let shouldTriggerFlash = false;
+    if (hardwareCapable && state.flashMode !== 'off') {
+      if (state.flashMode === 'on') {
+        shouldTriggerFlash = true;
+      } else if (state.flashMode === 'auto') {
+        const ambientLuma = measureAmbientSceneBrightness();
+        shouldTriggerFlash = ambientLuma < 88;
+      }
+    }
 
     // 1. Mulai perekaman hardware mulus jika mode LIVE aktif
     const liveRecorder = state.liveEnabled ? startHardwareLiveClipRecorder() : null;
@@ -1315,29 +1366,18 @@
     let peakOffsetMs = 600;
 
     try {
-      // Ambil cadangan awal sebelum flash
       drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait);
       bestScore = scoreCanvasBrightnessFast(dom.bufferCanvas);
 
-      if (!canUseFlash) {
+      if (!shouldTriggerFlash) {
         peakOffsetMs = Math.max(150, performance.now() - liveStartTs);
         if (state.liveEnabled) {
           await sleep(1750);
         } else {
           await sleep(80);
         }
-      } else if (state.flashMode === 'on') {
-        if (state.liveEnabled) await sleep(350);
-        await setTorch(true);
-        await sleep(420);
-        bestScore = captureBestPeakStill(isPortrait, -1);
-        peakOffsetMs = performance.now() - liveStartTs;
-        await sleep(140);
-        bestScore = captureBestPeakStill(isPortrait, bestScore);
-        await setTorch(false);
-        if (state.liveEnabled) await sleep(750);
       } else {
-        // Mode KEDIP: pre-flash singkat lalu main flash dengan jeda AE sensor
+        // Ritme KEDIP (pre-flash singkat lalu main flash dengan jeda AE sensor)
         if (state.liveEnabled) await sleep(280);
         await setTorch(true);
         await sleep(160);
@@ -1700,14 +1740,22 @@
       setZoomLevel(2.0, { animated: true, showSlider: false });
     });
 
-    dom.btnFlash.addEventListener('click', () => {
+    // Buka/tutup pill pilihan flash (Off • Auto • Nyala)
+    dom.btnFlash.addEventListener('click', (e) => {
+      e.stopPropagation();
       if (dom.btnFlash.disabled) return;
-      const order = ['kedip', 'on', 'off'];
-      const next = order[(order.indexOf(state.flashMode) + 1) % order.length];
-      state.flashMode = next;
-      dom.btnFlash.dataset.mode = next;
-      dom.flashLabel.textContent = next.toUpperCase();
-      dom.btnFlash.classList.toggle('active', next !== 'off');
+      dom.flashPickerTray.classList.toggle('hidden');
+    });
+
+    dom.flashOptBtns.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const chosen = btn.dataset.flashVal;
+        if (chosen) {
+          setFlashModeUI(chosen);
+        }
+        dom.flashPickerTray.classList.add('hidden');
+      });
     });
 
     dom.btnLiveToggle.addEventListener('click', () => {
@@ -1728,6 +1776,7 @@
 
     dom.btnFlipCamera.addEventListener('click', async () => {
       if (state.isRecordingVideo) return;
+      dom.flashPickerTray.classList.add('hidden');
       state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
       await startCamera({
         deviceId: state.facingMode === 'environment' ? state.mainRearDeviceId : null,
@@ -1736,7 +1785,11 @@
     });
 
     dom.viewfinderStage.addEventListener('click', (e) => {
-      if (e.target.closest('button') || e.target.closest('#zoomSliderTray')) return;
+      if (!dom.flashPickerTray.classList.contains('hidden') && !e.target.closest('#flashPickerTray')) {
+        dom.flashPickerTray.classList.add('hidden');
+        return;
+      }
+      if (e.target.closest('button') || e.target.closest('#zoomSliderTray') || e.target.closest('#flashPickerTray')) return;
       const rect = dom.viewfinderStage.getBoundingClientRect();
       dom.focusRing.style.left = `${e.clientX - rect.left}px`;
       dom.focusRing.style.top = `${e.clientY - rect.top}px`;
@@ -1820,6 +1873,7 @@
   document.addEventListener('DOMContentLoaded', async () => {
     loadSavedLensProfile();
     await loadAllMediaFromLocalGallery();
+    setFlashModeUI('auto');
     switchCameraMode('photo');
     bindEvents();
     startCamera({ targetZoom: 1.0 });
