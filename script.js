@@ -7,6 +7,7 @@
 
   const LENS_PROFILE_KEY = 'myjepret_lens_profile_v2';
   const LS_GALLERY_KEY = 'myjepret_local_gallery_v1';
+  const SETTINGS_KEY = 'myjepret_camera_settings_v1';
   const DB_NAME = 'MyJepretGalleryDB_v3';
   const DB_VERSION = 1;
   const STORE_NAME = 'mediaBlobs';
@@ -37,10 +38,12 @@
     btnRatio: document.getElementById('btnRatio'),
     ratioLabel: document.getElementById('ratioLabel'),
     btnLiveToggle: document.getElementById('btnLiveToggle'),
+    btnSettings: document.getElementById('btnSettings'),
 
     viewfinderStage: document.getElementById('viewfinderStage'),
     viewfinder: document.getElementById('viewfinder'),
     lensTransitionCanvas: document.getElementById('lensTransitionCanvas'),
+    cameraGridOverlay: document.getElementById('cameraGridOverlay'),
     portraitDepthOverlay: document.getElementById('portraitDepthOverlay'),
     focusRing: document.getElementById('focusRing'),
     lensStatusBadge: document.getElementById('lensStatusBadge'),
@@ -71,6 +74,12 @@
     galleryCountBadge: document.getElementById('galleryCountBadge'),
     btnShutter: document.getElementById('btnShutter'),
     btnFlipCamera: document.getElementById('btnFlipCamera'),
+
+    settingsModal: document.getElementById('settingsModal'),
+    btnCloseSettings: document.getElementById('btnCloseSettings'),
+    toggleHaptic: document.getElementById('toggleHaptic'),
+    toggleShutterSound: document.getElementById('toggleShutterSound'),
+    toggleGrid: document.getElementById('toggleGrid'),
 
     previewModal: document.getElementById('previewModal'),
     btnClosePreview: document.getElementById('btnClosePreview'),
@@ -105,6 +114,8 @@
   microEvalCanvas.height = 16;
   const microEvalCtx = microEvalCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
+  let audioCtx = null;
+
   const state = {
     stream: null,
     audioStream: null,
@@ -128,6 +139,13 @@
     aspectRatio: '3:4',
     videoTargetFps: 30,
 
+    // Pengaturan Kamera (Umpan balik getaran, Suara shutter, Garis kisi / grid)
+    settings: {
+      haptic: true,
+      shutterSound: true,
+      grid: false
+    },
+
     isCapturing: false,
     isRecordingVideo: false,
     mediaRecorder: null,
@@ -147,7 +165,101 @@
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // --------------------------------------------------------------------------
-  // 0. Penyimpanan Galeri Lokal Berlapis (localStorage + IndexedDB)
+  // 0A. Pengaturan Kamera: Haptic Feedback, Suara Shutter & Garis Kisi (Grid)
+  // --------------------------------------------------------------------------
+  function loadCameraSettings() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.haptic === 'boolean') state.settings.haptic = parsed.haptic;
+        if (typeof parsed.shutterSound === 'boolean') state.settings.shutterSound = parsed.shutterSound;
+        if (typeof parsed.grid === 'boolean') state.settings.grid = parsed.grid;
+      }
+    } catch {}
+    syncCameraSettingsUI();
+  }
+
+  function saveCameraSettings() {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+    } catch {}
+    syncCameraSettingsUI();
+  }
+
+  function syncCameraSettingsUI() {
+    if (dom.toggleHaptic) dom.toggleHaptic.checked = state.settings.haptic;
+    if (dom.toggleShutterSound) dom.toggleShutterSound.checked = state.settings.shutterSound;
+    if (dom.toggleGrid) dom.toggleGrid.checked = state.settings.grid;
+    if (dom.cameraGridOverlay) {
+      dom.cameraGridOverlay.classList.toggle('hidden', !state.settings.grid);
+    }
+  }
+
+  function triggerHaptic(pattern = 12) {
+    if (!state.settings.haptic) return;
+    if (navigator.vibrate) {
+      try {
+        navigator.vibrate(pattern);
+      } catch {}
+    }
+  }
+
+  function playShutterAudioEffect(kind = 'photo') {
+    if (!state.settings.shutterSound) return;
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      if (!audioCtx) audioCtx = new AudioContextClass();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+
+      const now = audioCtx.currentTime;
+
+      if (kind === 'video-start' || kind === 'video-stop') {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(kind === 'video-start' ? 880 : 620, now);
+        osc.frequency.exponentialRampToValueAtTime(kind === 'video-start' ? 1175 : 440, now + 0.08);
+        gain.gain.setValueAtTime(0.16, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.12);
+        return;
+      }
+
+      // Bunyi rana kamera mekanis dua-tahap yang jernih
+      const bufferSize = Math.floor(audioCtx.sampleRate * 0.055);
+      const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+      const output = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        const env = Math.exp(-i / (audioCtx.sampleRate * 0.012));
+        output[i] = (Math.random() * 2 - 1) * env;
+      }
+
+      const noise = audioCtx.createBufferSource();
+      noise.buffer = noiseBuffer;
+
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1950, now);
+      filter.Q.setValueAtTime(1.4, now);
+
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.32, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+      noise.start(now);
+    } catch {}
+  }
+
+  // --------------------------------------------------------------------------
+  // 0B. Penyimpanan Galeri Lokal Berlapis (localStorage + IndexedDB)
   // --------------------------------------------------------------------------
   function dataUrlToBlob(dataUrl, fallbackMime = 'image/jpeg') {
     const parts = dataUrl.split(',');
@@ -464,7 +576,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0B. Profil Lensa Lintas-Reload
+  // 0C. Profil Lensa Lintas-Reload
   // --------------------------------------------------------------------------
   function loadSavedLensProfile() {
     try {
@@ -1227,6 +1339,8 @@
   async function startVideoRecording() {
     if (!state.stream || state.isRecordingVideo) return;
     dom.flashPickerTray.classList.add('hidden');
+    triggerHaptic(18);
+    playShutterAudioEffect('video-start');
 
     if (state.flashMode === 'on' && !dom.btnFlash.disabled) {
       setTorch(true);
@@ -1321,6 +1435,8 @@
 
   function stopVideoRecording() {
     if (!state.isRecordingVideo) return;
+    triggerHaptic([14, 40, 14]);
+    playShutterAudioEffect('video-stop');
     state.isRecordingVideo = false;
     clearInterval(state.videoTimerInterval);
     dom.btnShutter.classList.remove('recording');
@@ -1333,6 +1449,8 @@
   async function handlePhotoOrPortraitCapture() {
     if (state.isCapturing) return;
     dom.flashPickerTray.classList.add('hidden');
+    triggerHaptic(18);
+    playShutterAudioEffect('photo');
     state.isCapturing = true;
     dom.btnShutter.classList.add('capturing');
 
@@ -1568,10 +1686,12 @@
       delBtn.textContent = '×';
       delBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        triggerHaptic(10);
         deleteMediaFromLocalGallery(item.id);
       });
 
       card.addEventListener('click', () => {
+        triggerHaptic(10);
         openSingleItemPreview(item);
       });
 
@@ -1622,6 +1742,7 @@
 
   async function downloadActiveMedia() {
     if (!state.activeItem) return;
+    triggerHaptic(12);
     await hydrateItemBlobsFromDbIfNeeded(state.activeItem);
     const blobToSave = state.activeItem.blob || (state.activeItem.thumbDataUrl ? dataUrlToBlob(state.activeItem.thumbDataUrl) : null);
     if (!blobToSave) return;
@@ -1641,11 +1762,15 @@
   // --------------------------------------------------------------------------
   function bindEvents() {
     dom.modeItems.forEach((item) => {
-      item.addEventListener('click', () => switchCameraMode(item.dataset.mode));
+      item.addEventListener('click', () => {
+        if (item.dataset.mode !== state.cameraMode) triggerHaptic(10);
+        switchCameraMode(item.dataset.mode);
+      });
     });
 
     dom.btnVideoFps.addEventListener('click', async () => {
       if (state.isRecordingVideo) return;
+      triggerHaptic(10);
       state.videoTargetFps = state.videoTargetFps === 30 ? 60 : 30;
       dom.btnVideoFps.dataset.fps = String(state.videoTargetFps);
       await applyVideoFrameRateConstraint();
@@ -1691,8 +1816,10 @@
       const order = ['portrait', 'photo', 'video'];
       const curIdx = order.indexOf(state.cameraMode);
       if (dx < 0 && curIdx < order.length - 1) {
+        triggerHaptic(10);
         switchCameraMode(order[curIdx + 1]);
       } else if (dx > 0 && curIdx > 0) {
+        triggerHaptic(10);
         switchCameraMode(order[curIdx - 1]);
       }
     }, { passive: true });
@@ -1707,8 +1834,13 @@
       if (Math.abs(dx) < 36) return;
       const order = ['portrait', 'photo', 'video'];
       const curIdx = order.indexOf(state.cameraMode);
-      if (dx < 0 && curIdx < order.length - 1) switchCameraMode(order[curIdx + 1]);
-      else if (dx > 0 && curIdx > 0) switchCameraMode(order[curIdx - 1]);
+      if (dx < 0 && curIdx < order.length - 1) {
+        triggerHaptic(10);
+        switchCameraMode(order[curIdx + 1]);
+      } else if (dx > 0 && curIdx > 0) {
+        triggerHaptic(10);
+        switchCameraMode(order[curIdx - 1]);
+      }
     }, { passive: true });
 
     dom.zoomRangeInput.addEventListener('input', (e) => {
@@ -1725,14 +1857,17 @@
 
     dom.btnLens06.addEventListener('click', () => {
       if (state.facingMode !== 'environment') return;
+      triggerHaptic(10);
       setZoomLevel(0.6, { animated: true, showSlider: false });
     });
 
     dom.btnLens10.addEventListener('click', () => {
+      triggerHaptic(10);
       setZoomLevel(1.0, { animated: true, showSlider: false });
     });
 
     dom.btnLens20.addEventListener('click', () => {
+      triggerHaptic(10);
       setZoomLevel(2.0, { animated: true, showSlider: false });
     });
 
@@ -1740,12 +1875,14 @@
     dom.btnFlash.addEventListener('click', (e) => {
       e.stopPropagation();
       if (dom.btnFlash.disabled) return;
+      triggerHaptic(10);
       dom.flashPickerTray.classList.toggle('hidden');
     });
 
     dom.flashOptBtns.forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        triggerHaptic(10);
         const chosen = btn.dataset.flashVal;
         if (chosen) {
           setFlashModeUI(chosen);
@@ -1755,6 +1892,7 @@
     });
 
     dom.btnLiveToggle.addEventListener('click', () => {
+      triggerHaptic(10);
       state.liveEnabled = !state.liveEnabled;
       dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
       if (state.liveEnabled) {
@@ -1765,6 +1903,7 @@
     });
 
     dom.btnRatio.addEventListener('click', () => {
+      triggerHaptic(10);
       const ratios = ['3:4', '1:1', '9:16'];
       const labels = { '3:4': '4:3', '1:1': '1:1', '9:16': '16:9' };
       const next = ratios[(ratios.indexOf(state.aspectRatio) + 1) % ratios.length];
@@ -1774,8 +1913,53 @@
       dom.viewfinderStage.dataset.ratio = next;
     });
 
+    // Buka/tutup modal pengaturan + toggle 3 fitur
+    dom.btnSettings.addEventListener('click', (e) => {
+      e.stopPropagation();
+      triggerHaptic(10);
+      dom.flashPickerTray.classList.add('hidden');
+      dom.settingsModal.classList.remove('hidden');
+    });
+
+    dom.btnCloseSettings.addEventListener('click', () => {
+      triggerHaptic(10);
+      dom.settingsModal.classList.add('hidden');
+    });
+
+    dom.settingsModal.addEventListener('click', (e) => {
+      if (e.target === dom.settingsModal) {
+        dom.settingsModal.classList.add('hidden');
+      }
+    });
+
+    if (dom.toggleHaptic) {
+      dom.toggleHaptic.addEventListener('change', (e) => {
+        state.settings.haptic = Boolean(e.target.checked);
+        saveCameraSettings();
+        if (state.settings.haptic) triggerHaptic(15);
+      });
+    }
+
+    if (dom.toggleShutterSound) {
+      dom.toggleShutterSound.addEventListener('change', (e) => {
+        state.settings.shutterSound = Boolean(e.target.checked);
+        triggerHaptic(10);
+        saveCameraSettings();
+        if (state.settings.shutterSound) playShutterAudioEffect('photo');
+      });
+    }
+
+    if (dom.toggleGrid) {
+      dom.toggleGrid.addEventListener('change', (e) => {
+        state.settings.grid = Boolean(e.target.checked);
+        triggerHaptic(10);
+        saveCameraSettings();
+      });
+    }
+
     dom.btnFlipCamera.addEventListener('click', async () => {
       if (state.isRecordingVideo) return;
+      triggerHaptic(12);
       dom.flashPickerTray.classList.add('hidden');
       state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
       await startCamera({
@@ -1790,6 +1974,7 @@
         return;
       }
       if (e.target.closest('button') || e.target.closest('#zoomSliderTray') || e.target.closest('#flashPickerTray')) return;
+      triggerHaptic(8);
       const rect = dom.viewfinderStage.getBoundingClientRect();
       dom.focusRing.style.left = `${e.clientX - rect.left}px`;
       dom.focusRing.style.top = `${e.clientY - rect.top}px`;
@@ -1807,6 +1992,7 @@
     });
 
     dom.btnRetryCamera.addEventListener('click', () => {
+      triggerHaptic(10);
       localStorage.removeItem(LENS_PROFILE_KEY);
       state.savedProfile = null;
       state.mainRearDeviceId = null;
@@ -1815,25 +2001,32 @@
     });
 
     dom.btnLastPhoto.addEventListener('click', () => {
+      triggerHaptic(10);
       dom.previewModal.classList.remove('hidden');
       switchPreviewTab('gallery');
     });
 
     dom.tabSingleView.addEventListener('click', () => {
+      triggerHaptic(10);
       if (state.activeItem) openSingleItemPreview(state.activeItem);
     });
 
     dom.tabGalleryGrid.addEventListener('click', () => {
+      triggerHaptic(10);
       switchPreviewTab('gallery');
     });
 
     dom.btnClosePreview.addEventListener('click', () => {
+      triggerHaptic(10);
       dom.previewLiveVideo.pause();
       releaseActiveVideoUrl();
       dom.previewModal.classList.add('hidden');
     });
 
-    dom.btnPlayLivePreview.addEventListener('click', playLiveClipOnce);
+    dom.btnPlayLivePreview.addEventListener('click', () => {
+      triggerHaptic(10);
+      playLiveClipOnce();
+    });
 
     dom.previewMediaBox.addEventListener('pointerdown', () => {
       if (!state.activeItem || !state.activeItem.isMotion) return;
@@ -1856,12 +2049,14 @@
     dom.previewMediaBox.addEventListener('pointerleave', stopHold);
 
     dom.btnDeleteCurrent.addEventListener('click', () => {
+      triggerHaptic(12);
       if (state.activeItem) {
         deleteMediaFromLocalGallery(state.activeItem.id);
       }
     });
 
     dom.btnClearAllGallery.addEventListener('click', () => {
+      triggerHaptic(14);
       if (state.galleryItems.length > 0) {
         clearAllLocalGallery();
       }
@@ -1872,6 +2067,7 @@
 
   document.addEventListener('DOMContentLoaded', async () => {
     loadSavedLensProfile();
+    loadCameraSettings();
     await loadAllMediaFromLocalGallery();
     setFlashModeUI('off');
     dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
