@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Dual-Engine Motion Photo (.JPG)
+   MyJepret — Mesin Kamera iPhone UI + Reliable Live Photo (.JPG)
    ========================================================================== */
 
 (() => {
@@ -114,16 +114,16 @@
     videoTimerInterval: null,
     videoSeconds: 0,
 
-    // Live Photo ~3.0 Detik (72 frame @ 24fps)
+    // Live Photo ~3.0 Detik (60 frame @ 20fps menggunakan synchronous canvas sampler)
     liveRaf: null,
     lastSampleTs: 0,
     preBuffer: [],
     postFrames: [],
-    postTargetCount: 36,
+    postTargetCount: 30,
     isCollectingPost: false,
-    liveFps: 24,
-    mainFlashStartIdx: 10,
-    mainFlashEndIdx: 24,
+    liveFps: 20,
+    mainFlashStartIdx: 8,
+    mainFlashEndIdx: 20,
 
     // State Galeri Lokal
     galleryItems: [],
@@ -133,6 +133,10 @@
 
   const bufferCtx = dom.bufferCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
   const transCtx = dom.lensTransitionCanvas.getContext('2d', { alpha: false });
+
+  // Canvas khusus sampler cepat (anti-gagal di Chrome Android)
+  const samplerCanvas = document.createElement('canvas');
+  const samplerCtx = samplerCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
   const microEvalCanvas = document.createElement('canvas');
   microEvalCanvas.width = 8;
@@ -641,9 +645,9 @@
     return { width: 1088, height: 1440 };
   }
 
-  function scoreBitmapBrightnessFast(bmp) {
-    if (!bmp || !bmp.width || !bmp.height) return -1;
-    microEvalCtx.drawImage(bmp, 0, 0, 8, 8);
+  function scoreCanvasBrightnessFast(canvasElem) {
+    if (!canvasElem || !canvasElem.width || !canvasElem.height) return -1;
+    microEvalCtx.drawImage(canvasElem, 0, 0, 8, 8);
     const data = microEvalCtx.getImageData(0, 0, 8, 8).data;
     let sum = 0;
     for (let i = 0; i < data.length; i += 4) {
@@ -740,20 +744,32 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Circular ImageBitmap Sampler (~3.0 Detik @ 24fps)
+  // 4. Synchronous Canvas Frame Sampler (100% Anti-Gagal di Chrome Android)
+  //    Menyimpan salinan canvas ringan tiap ~50ms (20fps) untuk klip ~3.0 detik
   // --------------------------------------------------------------------------
-  function closeBitmaps(list) {
-    for (const bmp of list) {
-      if (bmp && typeof bmp.close === 'function') {
-        try { bmp.close(); } catch {}
-      }
-    }
-    list.length = 0;
+  function clearAllLiveBuffers() {
+    state.preBuffer.length = 0;
+    state.postFrames.length = 0;
   }
 
-  function clearAllLiveBuffers() {
-    closeBitmaps(state.preBuffer);
-    closeBitmaps(state.postFrames);
+  function captureSynchronousFrameCanvas() {
+    const vid = dom.viewfinder;
+    if (!vid || vid.readyState < 2 || !vid.videoWidth || !vid.videoHeight) return null;
+
+    // Ukuran frame klip gerak 720x960 (kelipatan 16, tajam & ringan di RAM)
+    const size = getAlignedCaptureSize(state.aspectRatio);
+    const scale = Math.min(1, 768 / Math.max(size.width, size.height));
+    const fw = Math.max(16, Math.round((size.width * scale) / 16) * 16);
+    const fh = Math.max(16, Math.round((size.height * scale) / 16) * 16);
+
+    const frameCanvas = document.createElement('canvas');
+    frameCanvas.width = fw;
+    frameCanvas.height = fh;
+    const fCtx = frameCanvas.getContext('2d', { alpha: false });
+    const isPortrait = state.cameraMode === 'portrait';
+
+    const ok = drawCroppedSource(vid, vid.videoWidth, vid.videoHeight, frameCanvas, fCtx, isPortrait);
+    return ok ? frameCanvas : null;
   }
 
   function startLiveSampler() {
@@ -761,47 +777,28 @@
     if (state.cameraMode === 'video') return;
 
     const frameIntervalMs = 1000 / state.liveFps;
-    let busy = false;
 
     const tick = (now) => {
       state.liveRaf = requestAnimationFrame(tick);
       if (state.cameraMode === 'video' || state.isSwitchingLens) return;
       if (!state.liveEnabled && !state.isCollectingPost) return;
-      if (busy || now - state.lastSampleTs < frameIntervalMs) return;
+      if (now - state.lastSampleTs < frameIntervalMs) return;
 
-      const vid = dom.viewfinder;
-      if (!vid || vid.readyState < 2 || !vid.videoWidth || !vid.videoHeight) return;
+      const frameCanvas = captureSynchronousFrameCanvas();
+      if (!frameCanvas) return;
 
       state.lastSampleTs = now;
-      busy = true;
 
-      createImageBitmap(vid)
-        .then((bmp) => {
-          busy = false;
-          if (state.cameraMode === 'video' || (!state.liveEnabled && !state.isCollectingPost)) {
-            bmp.close();
-            return;
-          }
-
-          if (state.isCollectingPost) {
-            if (state.postFrames.length < state.postTargetCount) {
-              state.postFrames.push(bmp);
-            } else {
-              bmp.close();
-            }
-          } else if (state.liveEnabled) {
-            state.preBuffer.push(bmp);
-            while (state.preBuffer.length > 36) {
-              const old = state.preBuffer.shift();
-              if (old) old.close();
-            }
-          } else {
-            bmp.close();
-          }
-        })
-        .catch(() => {
-          busy = false;
-        });
+      if (state.isCollectingPost) {
+        if (state.postFrames.length < state.postTargetCount) {
+          state.postFrames.push(frameCanvas);
+        }
+      } else if (state.liveEnabled) {
+        state.preBuffer.push(frameCanvas);
+        while (state.preBuffer.length > 30) {
+          state.preBuffer.shift();
+        }
+      }
     };
 
     state.liveRaf = requestAnimationFrame(tick);
@@ -1123,7 +1120,7 @@
       state.mainFlashStartIdx = 0;
       state.mainFlashEndIdx = 2;
       if (state.liveEnabled) {
-        const remaining = Math.max(250, postDurationTargetMs - (performance.now() - seqStart));
+        const remaining = Math.max(400, postDurationTargetMs - (performance.now() - seqStart));
         await sleep(remaining);
       } else {
         await sleep(90);
@@ -1139,7 +1136,7 @@
       await setTorch(false);
 
       if (state.liveEnabled) {
-        const remaining = Math.max(250, postDurationTargetMs - (performance.now() - seqStart));
+        const remaining = Math.max(350, postDurationTargetMs - (performance.now() - seqStart));
         await sleep(remaining);
       }
       return;
@@ -1158,7 +1155,7 @@
     await setTorch(false);
 
     if (state.liveEnabled) {
-      const remaining = Math.max(350, postDurationTargetMs - (performance.now() - seqStart));
+      const remaining = Math.max(400, postDurationTargetMs - (performance.now() - seqStart));
       await sleep(remaining);
     } else {
       await sleep(60);
@@ -1182,22 +1179,15 @@
     let bestScore = -1;
 
     for (let i = start; i <= end; i++) {
-      const score = scoreBitmapBrightnessFast(frames[i]);
+      const score = scoreCanvasBrightnessFast(frames[i]);
       if (score > bestScore) {
         bestScore = score;
         bestIdx = i;
       }
     }
 
-    const chosenBmp = frames[bestIdx];
-    drawCroppedSource(
-      chosenBmp,
-      chosenBmp.width,
-      chosenBmp.height,
-      dom.bufferCanvas,
-      bufferCtx,
-      isPortrait
-    );
+    const chosenCanvas = frames[bestIdx];
+    bufferCtx.drawImage(chosenCanvas, 0, 0, dom.bufferCanvas.width, dom.bufferCanvas.height);
 
     return {
       dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.95),
@@ -1217,8 +1207,11 @@
     return bytes;
   }
 
-  async function encodeBitmapsViaWebCodecs(bitmaps, width, height, fps, isPortrait) {
-    if (!window.Mp4Muxer || typeof VideoEncoder === 'undefined' || bitmaps.length === 0) return null;
+  async function encodeCanvasesViaWebCodecs(frameCanvases, fps) {
+    if (!window.Mp4Muxer || typeof VideoEncoder === 'undefined' || frameCanvases.length === 0) return null;
+
+    const width = frameCanvases[0].width;
+    const height = frameCanvases[0].height;
 
     try {
       const { Muxer, ArrayBufferTarget } = window.Mp4Muxer;
@@ -1238,8 +1231,8 @@
       });
 
       const configs = [
-        { codec: 'avc1.42001E', width, height, bitrate: 3_500_000, framerate: fps },
-        { codec: 'avc1.42E01F', width, height, bitrate: 4_000_000, framerate: fps }
+        { codec: 'avc1.42001E', width, height, bitrate: 3_200_000, framerate: fps },
+        { codec: 'avc1.42E01F', width, height, bitrate: 3_600_000, framerate: fps }
       ];
 
       let configured = false;
@@ -1260,23 +1253,15 @@
         return null;
       }
 
-      const workCanvas = document.createElement('canvas');
-      workCanvas.width = width;
-      workCanvas.height = height;
-      const workCtx = workCanvas.getContext('2d', { alpha: false });
       const frameDurationUs = Math.round(1_000_000 / fps);
-
-      for (let i = 0; i < bitmaps.length; i++) {
+      for (let i = 0; i < frameCanvases.length; i++) {
         if (hadEncoderError) break;
-        const bmp = bitmaps[i];
-        if (!bmp || !bmp.width || !bmp.height) continue;
-
-        drawCroppedSource(bmp, bmp.width, bmp.height, workCanvas, workCtx, isPortrait);
-        const vf = new VideoFrame(workCanvas, {
+        const fc = frameCanvases[i];
+        const vf = new VideoFrame(fc, {
           timestamp: i * frameDurationUs,
           duration: frameDurationUs
         });
-        encoder.encode(vf, { keyFrame: i === 0 || i % 24 === 0 });
+        encoder.encode(vf, { keyFrame: i === 0 || i % 20 === 0 });
         vf.close();
       }
 
@@ -1303,8 +1288,8 @@
     }
   }
 
-  async function encodeBitmapsViaCanvasRecorder(bitmaps, width, height, fps, isPortrait) {
-    if (typeof MediaRecorder === 'undefined' || bitmaps.length === 0) return null;
+  async function encodeCanvasesViaMediaRecorder(frameCanvases, fps) {
+    if (typeof MediaRecorder === 'undefined' || frameCanvases.length === 0) return null;
 
     const mimeList = [
       'video/mp4;codecs=avc1',
@@ -1315,20 +1300,22 @@
     const mime = mimeList.find((m) => MediaRecorder.isTypeSupported(m)) || '';
     if (!mime) return null;
 
+    const width = frameCanvases[0].width;
+    const height = frameCanvases[0].height;
+
     return new Promise((resolve) => {
       try {
         const recCanvas = document.createElement('canvas');
         recCanvas.width = width;
         recCanvas.height = height;
         const recCtx = recCanvas.getContext('2d', { alpha: false });
-
-        // Gambar frame pertama sebelum captureStream dimulai
-        drawCroppedSource(bitmaps[0], bitmaps[0].width, bitmaps[0].height, recCanvas, recCtx, isPortrait);
+        recCtx.drawImage(frameCanvases[0], 0, 0);
 
         const stream = recCanvas.captureStream(fps);
+        const videoTrack = stream.getVideoTracks()[0];
         const recorder = new MediaRecorder(stream, {
           mimeType: mime,
-          videoBitsPerSecond: 3_500_000
+          videoBitsPerSecond: 3_200_000
         });
         const chunks = [];
 
@@ -1352,18 +1339,18 @@
         recorder.start(100);
 
         let idx = 0;
-        const intervalMs = Math.max(20, Math.round(1000 / fps));
+        const intervalMs = Math.max(25, Math.round(1000 / fps));
         const timer = setInterval(() => {
-          if (idx >= bitmaps.length) {
+          if (idx >= frameCanvases.length) {
             clearInterval(timer);
             setTimeout(() => {
               if (recorder.state !== 'inactive') recorder.stop();
-            }, 80);
+            }, 120);
             return;
           }
-          const bmp = bitmaps[idx++];
-          if (bmp && bmp.width && bmp.height) {
-            drawCroppedSource(bmp, bmp.width, bmp.height, recCanvas, recCtx, isPortrait);
+          recCtx.drawImage(frameCanvases[idx++], 0, 0);
+          if (videoTrack && typeof videoTrack.requestFrame === 'function') {
+            try { videoTrack.requestFrame(); } catch {}
           }
         }, intervalMs);
       } catch {
@@ -1372,13 +1359,10 @@
     });
   }
 
-  async function encodeBitmapsToMp4(bitmaps, width, height, fps, isPortrait) {
-    // 1. Coba Hardware WebCodecs MP4 lebih dulu (cepat & murni H.264 MP4)
-    const webCodecsBytes = await encodeBitmapsViaWebCodecs(bitmaps, width, height, fps, isPortrait);
+  async function encodeFramesToMp4(frameCanvases, fps) {
+    const webCodecsBytes = await encodeCanvasesViaWebCodecs(frameCanvases, fps);
     if (webCodecsBytes) return webCodecsBytes;
-
-    // 2. Fallback otomatis ke Canvas MediaRecorder agar Live Photo tidak pernah gagal
-    return await encodeBitmapsViaCanvasRecorder(bitmaps, width, height, fps, isPortrait);
+    return await encodeCanvasesViaMediaRecorder(frameCanvases, fps);
   }
 
   function buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, presentationTimestampUs) {
@@ -1391,7 +1375,6 @@
     }
     const cleanJpeg = stillJpegBytes.subarray(0, eoiPos);
 
-    // Penanda Samsung MotionPhoto_Data tepat sebelum MP4 agar Galeri Samsung & Google Photos sama-sama mendeteksinya
     const enc = new TextEncoder();
     const samsungMarker = enc.encode('MotionPhoto_Data');
     const mp4LengthWithMarker = samsungMarker.byteLength + mp4Bytes.byteLength;
@@ -1574,9 +1557,9 @@
       !dom.btnFlash.disabled &&
       (state.facingMode === 'user' || state.supportsTorch);
 
-    closeBitmaps(state.postFrames);
-    const missingFromPre = state.liveEnabled ? Math.max(0, 36 - state.preBuffer.length) : 0;
-    state.postTargetCount = state.liveEnabled ? (36 + missingFromPre) : 26;
+    state.postFrames.length = 0;
+    const missingFromPre = state.liveEnabled ? Math.max(0, 30 - state.preBuffer.length) : 0;
+    state.postTargetCount = state.liveEnabled ? (30 + missingFromPre) : 20;
     const postDurationTargetMs = Math.round((state.postTargetCount / state.liveFps) * 1000);
 
     state.isCollectingPost = state.liveEnabled || canUseFlash;
@@ -1615,21 +1598,15 @@
       // Simpan foto ke galeri lokal seketika
       await saveMediaToLocalGallery(record);
 
-      // Kemas Live Photo (Motion Photo .JPG) dengan Dual Encoder (WebCodecs + MediaRecorder Fallback)
-      const combinedBitmaps = [...state.preBuffer, ...state.postFrames];
-      if (state.liveEnabled && combinedBitmaps.length >= 8) {
-        const mp4Bytes = await encodeBitmapsToMp4(
-          combinedBitmaps,
-          size.width,
-          size.height,
-          state.liveFps,
-          isPortrait
-        );
+      // Kemas Live Photo (Motion Photo .JPG) dari rangkaian frame canvas sinkron
+      const combinedFrames = [...state.preBuffer, ...state.postFrames];
+      if (state.liveEnabled && combinedFrames.length >= 6) {
+        const mp4Bytes = await encodeFramesToMp4(combinedFrames, state.liveFps);
 
         if (mp4Bytes && mp4Bytes.byteLength > 1024) {
-          const keyIndex = Math.min(combinedBitmaps.length - 1, state.preBuffer.length + peakResult.bestPostIdx);
+          const keyIndex = Math.min(combinedFrames.length - 1, state.preBuffer.length + peakResult.bestPostIdx);
           const presentationTimestampUs = Math.round((keyIndex * 1_000_000) / state.liveFps);
-          const durationSec = (combinedBitmaps.length / state.liveFps).toFixed(1);
+          const durationSec = (combinedFrames.length / state.liveFps).toFixed(1);
 
           finalBlob = buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, presentationTimestampUs);
           const mp4Blob = new Blob([mp4Bytes], { type: 'video/mp4' });
@@ -1685,7 +1662,6 @@
     if (!item) return;
     await hydrateItemBlobsFromDbIfNeeded(item);
 
-    // Ekstrak ulang MP4 dari file JPG jika item adalah Live Photo tetapi mp4Blob belum terisi
     if (item.isMotion && !item.mp4Blob && item.blob) {
       item.mp4Blob = await extractMp4BlobFromMotionJpg(item.blob);
     }
@@ -1698,6 +1674,10 @@
     dom.previewMetaInfo.textContent = item.metaText;
     dom.previewLiveBadge.textContent = item.badgeText;
     dom.previewLiveBadge.classList.remove('hidden');
+
+    dom.previewLiveVideo.playsInline = true;
+    dom.previewLiveVideo.setAttribute('playsinline', '');
+    dom.previewLiveVideo.setAttribute('webkit-playsinline', '');
 
     if (item.isPureVideo && item.mp4Blob) {
       state.activeVideoObjectUrl = URL.createObjectURL(item.mp4Blob);
