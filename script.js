@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Animated Smooth Zoom & Lens Morph
+   MyJepret — Mesin Kamera iPhone UI + Animated Smooth Zoom (Rear & Selfie)
    ========================================================================== */
 
 (() => {
@@ -423,7 +423,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Pembukaan Kamera & Sistem Animasi Zoom Halus (0.6x - 5.0x)
+  // 5. Pembukaan Kamera & Sistem Animasi Zoom Halus (Kamera Belakang & Selfie)
   // --------------------------------------------------------------------------
   function stopCurrentStream() {
     stopRingBuffer();
@@ -519,6 +519,9 @@
       }
     }
 
+    // Sesuaikan rentang slider zoom (selfie mulai 1.0x, belakang mulai 0.6x)
+    dom.zoomRangeInput.min = state.facingMode === 'user' ? '1.0' : '0.6';
+
     await applySmoothZoom(state.currentZoom);
     updateZoomUI(state.currentZoom);
 
@@ -527,8 +530,6 @@
     return true;
   }
 
-  // Interpolasi zoom bertahap (requestAnimationFrame) agar animasi zoom-in & zoom-out
-  // selalu mulus meskipun driver hardware zoom Android melompat instan!
   function animateZoomTo(targetZoom, durationMs = 240) {
     if (state.zoomAnimRaf) {
       cancelAnimationFrame(state.zoomAnimRaf);
@@ -549,7 +550,6 @@
     const step = (now) => {
       const elapsed = now - startTime;
       const progress = Math.min(1, elapsed / durationMs);
-      // Kurva ease-out cubic ala iOS
       const eased = 1 - Math.pow(1 - progress, 3);
       const interpolated = startZoom + (targetZoom - startZoom) * eased;
 
@@ -578,11 +578,13 @@
 
   async function setZoomLevel(newZoom, { animated = true, showSlider = false } = {}) {
     if (state.isSwitchingLens) return;
-    const clampedZoom = Math.max(0.6, Math.min(5.0, Math.round(newZoom * 10) / 10));
+    // Kamera selfie tidak memiliki ultrawide, jadi batas minimalnya 1.0x
+    const minZoom = state.facingMode === 'user' ? 1.0 : 0.6;
+    const clampedZoom = Math.max(minZoom, Math.min(5.0, Math.round(newZoom * 10) / 10));
 
     if (showSlider) revealZoomSliderTemporarily();
 
-    // Cek perpindahan sensor fisik belakang: Ultrawide (< 1.0x) <-> Utama (>= 1.0x)
+    // Perpindahan sensor fisik belakang: Ultrawide (< 1.0x) <-> Utama (>= 1.0x)
     if (state.facingMode === 'environment' && state.ultrawideDeviceId && state.mainRearDeviceId) {
       const needsUltrawide = clampedZoom < 1.0;
       const targetSensorId = needsUltrawide ? state.ultrawideDeviceId : state.mainRearDeviceId;
@@ -620,7 +622,6 @@
   async function applySmoothZoom(zoomValue) {
     if (!state.videoTrack) return;
 
-    // Tidak memakai CSS transition di sini karena sudah diinterpolasi per-frame oleh rAF
     dom.viewfinder.style.transition = 'none';
 
     const mirrorPrefix = state.facingMode === 'user' ? 'scaleX(-1) ' : '';
@@ -645,9 +646,13 @@
 
   function updateZoomUI(displayZoom = state.currentZoom) {
     const z = displayZoom;
+    const isSelfie = state.facingMode === 'user';
     const formatted = `${z.toFixed(1)}x`;
 
-    dom.lensStatusBadge.textContent = state.facingMode === 'user' && Math.abs(z - 1.0) < 0.05 ? 'DEPAN' : formatted;
+    // Sembunyikan tombol 0.6 saat menggunakan kamera selfie
+    dom.btnLens06.classList.toggle('hidden', isSelfie);
+
+    dom.lensStatusBadge.textContent = isSelfie && Math.abs(z - 1.0) < 0.05 ? 'DEPAN' : formatted;
     dom.zoomSliderValue.textContent = z.toFixed(1);
     dom.zoomRangeInput.value = z.toFixed(1);
 
@@ -656,7 +661,7 @@
     dom.btnLens10.textContent = '1';
     dom.btnLens20.textContent = '2';
 
-    if (z < 0.98) {
+    if (!isSelfie && z < 0.98) {
       dom.btnLens06.classList.add('active');
       dom.btnLens06.textContent = `${z.toFixed(1)}x`;
     } else if (z >= 1.98) {
@@ -1185,18 +1190,18 @@
     dom.iosLensDock.addEventListener('pointerup', () => clearTimeout(dockHoldTimer));
     dom.iosLensDock.addEventListener('pointerleave', () => clearTimeout(dockHoldTimer));
 
+    // Tombol 0.6x hanya aktif pada kamera belakang
     dom.btnLens06.addEventListener('click', () => {
       if (state.facingMode !== 'environment') return;
       setZoomLevel(0.6, { animated: true, showSlider: false });
     });
 
+    // Tombol 1x dan 2x aktif baik di kamera belakang maupun kamera selfie
     dom.btnLens10.addEventListener('click', () => {
-      if (state.facingMode !== 'environment') return;
       setZoomLevel(1.0, { animated: true, showSlider: false });
     });
 
     dom.btnLens20.addEventListener('click', () => {
-      if (state.facingMode !== 'environment') return;
       setZoomLevel(2.0, { animated: true, showSlider: false });
     });
 
