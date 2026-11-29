@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smart Flash State (Opsi 1)
+   MyJepret — Mesin Kamera iPhone UI + 60FPS Video, Audio & Gyro Stabilizer
    ========================================================================== */
 
 (() => {
@@ -13,6 +13,10 @@
     flashLabel: document.getElementById('flashLabel'),
     videoTimerPill: document.getElementById('videoTimerPill'),
     videoTimerText: document.getElementById('videoTimerText'),
+    btnGyroStabilizer: document.getElementById('btnGyroStabilizer'),
+    gyroLabel: document.getElementById('gyroLabel'),
+    btnVideoFps: document.getElementById('btnVideoFps'),
+    videoFpsLabel: document.getElementById('videoFpsLabel'),
     btnRatio: document.getElementById('btnRatio'),
     ratioLabel: document.getElementById('ratioLabel'),
     btnLiveToggle: document.getElementById('btnLiveToggle'),
@@ -62,11 +66,13 @@
     btnDownloadJpg: document.getElementById('btnDownloadJpg'),
 
     bufferCanvas: document.getElementById('bufferCanvas'),
+    videoRecordCanvas: document.getElementById('videoRecordCanvas'),
     lumaCanvas: document.getElementById('lumaCanvas')
   };
 
   const state = {
     stream: null,
+    audioStream: null,
     videoTrack: null,
     facingMode: 'environment',
     currentZoom: 1.0,
@@ -86,6 +92,13 @@
     liveEnabled: true,
     aspectRatio: '3:4',
 
+    // Pengaturan Video 60FPS & Stabilizer Giroskop
+    videoTargetFps: 30,
+    actualSensorFps: 30,
+    gyroStabilizerOn: false,
+    gyroOffset: { x: 0, y: 0 },
+    videoRenderRaf: null,
+
     isCapturing: false,
     isRecordingVideo: false,
     mediaRecorder: null,
@@ -102,6 +115,7 @@
   };
 
   const bufferCtx = dom.bufferCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
+  const videoRecCtx = dom.videoRecordCanvas.getContext('2d', { alpha: false });
   const lumaCtx = dom.lumaCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
   const transCtx = dom.lensTransitionCanvas.getContext('2d', { alpha: false });
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -241,10 +255,66 @@
   }
 
   // --------------------------------------------------------------------------
-  // 1. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2)
+  // 1. Stabilizer Giroskop (EIS Peredam Guncangan Tangan)
   // --------------------------------------------------------------------------
-  function switchCameraMode(mode) {
+  function handleDeviceMotion(event) {
+    if (!state.gyroStabilizerOn) {
+      state.gyroOffset.x = 0;
+      state.gyroOffset.y = 0;
+      return;
+    }
+
+    const rate = event.rotationRate;
+    if (!rate) return;
+
+    // Filter high-pass / damping untuk mengkompensasi guncangan tangan mendadak
+    const sensitivity = 0.55;
+    const maxShift = 28; // piksel aman di dalam crop 1.12x
+
+    const targetX = Math.max(-maxShift, Math.min(maxShift, (rate.beta || 0) * sensitivity));
+    const targetY = Math.max(-maxShift, Math.min(maxShift, (rate.alpha || 0) * sensitivity));
+
+    state.gyroOffset.x = state.gyroOffset.x * 0.72 - targetX * 0.28;
+    state.gyroOffset.y = state.gyroOffset.y * 0.72 - targetY * 0.28;
+
+    if (state.cameraMode === 'video') {
+      applySmoothZoom(state.currentZoom);
+    }
+  }
+
+  async function toggleGyroStabilizer() {
+    if (state.isRecordingVideo) return;
+
+    if (!state.gyroStabilizerOn) {
+      if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+        try {
+          const res = await DeviceMotionEvent.requestPermission();
+          if (res !== 'granted') return;
+        } catch {
+          return;
+        }
+      }
+      state.gyroStabilizerOn = true;
+      window.addEventListener('devicemotion', handleDeviceMotion);
+      dom.btnGyroStabilizer.classList.add('active');
+      dom.gyroLabel.textContent = 'STABIL ON';
+    } else {
+      state.gyroStabilizerOn = false;
+      state.gyroOffset = { x: 0, y: 0 };
+      window.removeEventListener('devicemotion', handleDeviceMotion);
+      dom.btnGyroStabilizer.classList.remove('active');
+      dom.gyroLabel.textContent = 'STABIL OFF';
+    }
+
+    await applySmoothZoom(state.currentZoom);
+  }
+
+  // --------------------------------------------------------------------------
+  // 2. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2)
+  // --------------------------------------------------------------------------
+  async function switchCameraMode(mode) {
     if (state.isRecordingVideo || state.isCapturing) return;
+    const prevMode = state.cameraMode;
     state.cameraMode = mode;
 
     const indexMap = { portrait: 0, photo: 1, video: 2 };
@@ -262,6 +332,8 @@
       dom.portraitDepthOverlay.classList.remove('hidden');
       dom.portraitLightingBadge.classList.remove('hidden');
       dom.videoTimerPill.classList.add('hidden');
+      dom.btnGyroStabilizer.classList.add('hidden');
+      dom.btnVideoFps.classList.add('hidden');
       dom.btnRatio.classList.remove('hidden');
       dom.btnLiveToggle.classList.remove('hidden');
       dom.recBufferBadge.textContent = state.liveEnabled ? 'LIVE' : 'POTRET';
@@ -270,21 +342,53 @@
       dom.portraitLightingBadge.classList.add('hidden');
       dom.videoTimerPill.classList.remove('hidden');
       dom.videoTimerText.textContent = '00:00';
+      dom.btnGyroStabilizer.classList.remove('hidden');
+      dom.btnVideoFps.classList.remove('hidden');
       dom.btnRatio.classList.add('hidden');
       dom.btnLiveToggle.classList.add('hidden');
-      dom.recBufferBadge.textContent = 'HD 30';
+      updateVideoFpsBadge();
     } else {
       dom.portraitDepthOverlay.classList.add('hidden');
       dom.portraitLightingBadge.classList.add('hidden');
       dom.videoTimerPill.classList.add('hidden');
+      dom.btnGyroStabilizer.classList.add('hidden');
+      dom.btnVideoFps.classList.add('hidden');
       dom.btnRatio.classList.remove('hidden');
       dom.btnLiveToggle.classList.remove('hidden');
       dom.recBufferBadge.textContent = state.liveEnabled ? 'LIVE' : 'FOTO';
     }
+
+    // Jika masuk/keluar mode VIDEO dan target FPS 60 aktif, sesuaikan constraint sensor
+    if ((mode === 'video' || prevMode === 'video') && state.videoTargetFps === 60 && state.videoTrack) {
+      await applyVideoFrameRateConstraint();
+    }
+    await applySmoothZoom(state.currentZoom);
+  }
+
+  function updateVideoFpsBadge() {
+    const actual = Math.round(state.actualSensorFps || state.videoTargetFps);
+    dom.videoFpsLabel.textContent = `HD • ${state.videoTargetFps}`;
+    if (state.cameraMode === 'video') {
+      dom.recBufferBadge.textContent = actual >= 50 ? `HD ${actual}FPS` : `HD ${actual}FPS`;
+    }
+  }
+
+  async function applyVideoFrameRateConstraint() {
+    if (!state.videoTrack || typeof state.videoTrack.applyConstraints !== 'function') return;
+    const desiredFps = state.cameraMode === 'video' ? state.videoTargetFps : 30;
+    try {
+      await state.videoTrack.applyConstraints({
+        frameRate: { ideal: desiredFps, max: desiredFps }
+      });
+    } catch {}
+
+    const settings = state.videoTrack.getSettings ? state.videoTrack.getSettings() : {};
+    state.actualSensorFps = settings.frameRate || desiredFps;
+    updateVideoFpsBadge();
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Kelipatan 16 & Kanvas Mikro 32x32
+  // 3. Dimensi Kelipatan 16 & Kanvas Mikro 32x32
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio) {
     if (state.cameraMode === 'video') return { width: 720, height: 1280 };
@@ -307,7 +411,7 @@
     return totalLuma / 1024 + highlightBoost / 256;
   }
 
-  function drawCroppedVideoFrame(targetCanvas, targetCtx, applyPortraitVignette = false) {
+  function drawCroppedVideoFrame(targetCanvas, targetCtx, applyPortraitVignette = false, applyGyro = false) {
     const vid = dom.viewfinder;
     if (!vid || vid.readyState < 2 || !vid.videoWidth || !vid.videoHeight) return false;
 
@@ -328,7 +432,9 @@
       sy = Math.round((vh - sh) / 2);
     }
 
-    const cropFactor = Math.max(1, state.digitalCropZoom);
+    const gyroCropMargin = applyGyro && state.gyroStabilizerOn ? 1.12 : 1.0;
+    const cropFactor = Math.max(1, state.digitalCropZoom) * gyroCropMargin;
+
     if (cropFactor > 1.01) {
       const zoomedSw = Math.round(sw / cropFactor);
       const zoomedSh = Math.round(sh / cropFactor);
@@ -336,6 +442,15 @@
       sy += Math.round((sh - zoomedSh) / 2);
       sw = zoomedSw;
       sh = zoomedSh;
+    }
+
+    if (applyGyro && state.gyroStabilizerOn) {
+      const scaleX = vw / tw;
+      const scaleY = vh / th;
+      const offsetX = Math.round(state.gyroOffset.x * scaleX);
+      const offsetY = Math.round(state.gyroOffset.y * scaleY);
+      sx = Math.max(0, Math.min(vw - sw, sx + offsetX));
+      sy = Math.max(0, Math.min(vh - sh, sy + offsetY));
     }
 
     targetCtx.save();
@@ -361,7 +476,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 3. Animasi Jembatan Perpindahan Lensa Fisik (0.6x <-> 1x)
+  // 4. Animasi Jembatan Perpindahan Lensa Fisik (0.6x <-> 1x)
   // --------------------------------------------------------------------------
   function beginLensMorphOverlay(direction) {
     const vid = dom.viewfinder;
@@ -390,7 +505,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Ring-Buffer 20fps Kontinu untuk Live Photo
+  // 5. Ring-Buffer 20fps Kontinu untuk Live Photo
   // --------------------------------------------------------------------------
   function startRingBuffer() {
     stopRingBuffer();
@@ -402,7 +517,7 @@
     state.bufferTimer = setInterval(() => {
       if (!state.liveEnabled || state.cameraMode === 'video') return;
       const isPortrait = state.cameraMode === 'portrait';
-      const ok = drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait);
+      const ok = drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait, false);
       if (!ok) return;
 
       const lumaScore = computeMicroLumaScore(dom.bufferCanvas);
@@ -423,7 +538,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Pembukaan Kamera & Sistem Animasi Zoom Halus (Kamera Belakang & Selfie)
+  // 6. Pembukaan Kamera & Sistem Animasi Zoom Halus
   // --------------------------------------------------------------------------
   function stopCurrentStream() {
     stopRingBuffer();
@@ -478,9 +593,11 @@
 
     stopCurrentStream();
 
+    const desiredFps = state.cameraMode === 'video' ? state.videoTargetFps : 30;
     const baseConstraints = {
       width: { ideal: 1280 },
-      height: { ideal: 960 }
+      height: { ideal: 960 },
+      frameRate: { ideal: desiredFps, max: 60 }
     };
     if (chosenDeviceId) {
       baseConstraints.deviceId = { exact: chosenDeviceId };
@@ -526,13 +643,17 @@
 
     state.supportsTorch = false;
     state.supportsZoom = false;
-    if (state.videoTrack && typeof state.videoTrack.getCapabilities === 'function') {
-      const caps = state.videoTrack.getCapabilities();
-      state.supportsTorch = Boolean(caps.torch);
-      if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
-        state.supportsZoom = true;
-        state.zoomRange = { min: caps.zoom.min, max: caps.zoom.max };
+    if (state.videoTrack) {
+      if (typeof state.videoTrack.getCapabilities === 'function') {
+        const caps = state.videoTrack.getCapabilities();
+        state.supportsTorch = Boolean(caps.torch);
+        if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
+          state.supportsZoom = true;
+          state.zoomRange = { min: caps.zoom.min, max: caps.zoom.max };
+        }
       }
+      const settings = state.videoTrack.getSettings ? state.videoTrack.getSettings() : {};
+      state.actualSensorFps = settings.frameRate || desiredFps;
     }
 
     dom.zoomRangeInput.min = state.facingMode === 'user' ? '1.0' : '0.6';
@@ -540,6 +661,7 @@
     await applySmoothZoom(state.currentZoom);
     updateZoomUI(state.currentZoom);
     updateFlashButtonAvailability();
+    if (state.cameraMode === 'video') updateVideoFpsBadge();
 
     state.ringBuffer = [];
     startRingBuffer();
@@ -644,21 +766,29 @@
     const mirrorPrefix = state.facingMode === 'user' ? 'scaleX(-1) ' : '';
     const effectiveZoom = (zoomValue < 1.0 && state.ultrawideDeviceId) ? 1.0 : zoomValue;
 
+    // Tambahan zoom margin 1.12x + kompensasi offset giroskop saat Stabilizer aktif di mode VIDEO
+    const gyroActive = state.cameraMode === 'video' && state.gyroStabilizerOn;
+    const gyroScaleBoost = gyroActive ? 1.12 : 1.0;
+    const gyroTranslate = gyroActive
+      ? `translate(${state.gyroOffset.x.toFixed(1)}px, ${state.gyroOffset.y.toFixed(1)}px) `
+      : '';
+
     if (state.supportsZoom && effectiveZoom >= 1.0) {
       const hwZoom = Math.max(state.zoomRange.min, Math.min(state.zoomRange.max, effectiveZoom));
       const leftoverDigital = effectiveZoom > hwZoom ? effectiveZoom / hwZoom : 1.0;
       state.digitalCropZoom = leftoverDigital;
 
+      const finalVisualScale = leftoverDigital * gyroScaleBoost;
       try {
         await state.videoTrack.applyConstraints({ advanced: [{ zoom: hwZoom }] });
-        dom.viewfinder.style.transform = `${mirrorPrefix}scale(${leftoverDigital.toFixed(3)})`;
+        dom.viewfinder.style.transform = `${mirrorPrefix}${gyroTranslate}scale(${finalVisualScale.toFixed(3)})`;
         return;
       } catch {}
     }
 
-    const visualScale = effectiveZoom >= 1.0 ? effectiveZoom : 1.0;
-    state.digitalCropZoom = visualScale;
-    dom.viewfinder.style.transform = `${mirrorPrefix}scale(${visualScale.toFixed(3)})`;
+    const visualScale = (effectiveZoom >= 1.0 ? effectiveZoom : 1.0) * gyroScaleBoost;
+    state.digitalCropZoom = effectiveZoom >= 1.0 ? effectiveZoom : 1.0;
+    dom.viewfinder.style.transform = `${mirrorPrefix}${gyroTranslate}scale(${visualScale.toFixed(3)})`;
   }
 
   function updateZoomUI(displayZoom = state.currentZoom) {
@@ -698,7 +828,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Flash Kedip 2-Tahap iPhone + Tangkapan Puncak Cahaya
+  // 7. Flash Kedip 2-Tahap iPhone + Tangkapan Puncak Cahaya
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -716,7 +846,7 @@
     let bestPeakFrame = null;
 
     if (state.flashMode === 'off' || (!state.supportsTorch && state.facingMode === 'environment')) {
-      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait);
+      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait, false);
       bestPeakFrame = {
         dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.94),
         lumaScore: computeMicroLumaScore(dom.bufferCanvas),
@@ -729,7 +859,7 @@
     if (state.flashMode === 'on') {
       await setTorch(true);
       await sleep(280);
-      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait);
+      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait, false);
       bestPeakFrame = {
         dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.94),
         lumaScore: computeMicroLumaScore(dom.bufferCanvas),
@@ -752,7 +882,7 @@
 
     const candidates = [];
     for (let i = 0; i < 5; i++) {
-      if (drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) {
+      if (drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait, false)) {
         candidates.push({
           dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.93),
           lumaScore: computeMicroLumaScore(dom.bufferCanvas),
@@ -771,7 +901,7 @@
       allCandidates.sort((a, b) => b.lumaScore - a.lumaScore);
       bestPeakFrame = allCandidates[0];
     } else {
-      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait);
+      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait, false);
       bestPeakFrame = {
         dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.93),
         lumaScore: computeMicroLumaScore(dom.bufferCanvas),
@@ -784,7 +914,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Pengemas Android Motion Photo (.JPG)
+  // 8. Pengemas Android Motion Photo (.JPG)
   // --------------------------------------------------------------------------
   function dataUrlToUint8Array(dataUrl) {
     const base64 = dataUrl.split(',')[1];
@@ -919,7 +1049,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 8. Perekaman VIDEO & Pengambilan FOTO / POTRET
+  // 9. Perekaman VIDEO (60FPS + Audio + Gyro Stabilizer) & Pengambilan FOTO
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -927,19 +1057,63 @@
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
   }
 
-  function startVideoRecording() {
+  async function startVideoRecording() {
     if (!state.stream || state.isRecordingVideo) return;
-    if (state.flashMode === 'on') setTorch(true);
 
-    const mimeCandidates = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+    if (state.flashMode === 'on' && !dom.btnFlash.disabled) {
+      setTorch(true);
+    }
+
+    // Minta izin audio mikrofon saat merekam video (jika ditolak tetap lanjut video bisu)
+    let audioTracks = [];
+    try {
+      state.audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      audioTracks = state.audioStream.getAudioTracks();
+    } catch {
+      state.audioStream = null;
+    }
+
+    // Jika Stabilizer Giroskop aktif atau zoom digital > 1, rekam melalui canvas terstabilisasi
+    const useStabilizedCanvas = state.gyroStabilizerOn || state.digitalCropZoom > 1.01;
+    let recordStream = null;
+
+    if (useStabilizedCanvas) {
+      const vidSize = getAlignedCaptureSize('9:16');
+      dom.videoRecordCanvas.width = vidSize.width;
+      dom.videoRecordCanvas.height = vidSize.height;
+
+      const renderLoop = () => {
+        if (!state.isRecordingVideo) return;
+        drawCroppedVideoFrame(dom.videoRecordCanvas, videoRecCtx, false, true);
+        state.videoRenderRaf = requestAnimationFrame(renderLoop);
+      };
+
+      const canvasStream = dom.videoRecordCanvas.captureStream(state.videoTargetFps);
+      recordStream = new MediaStream([...canvasStream.getVideoTracks(), ...audioTracks]);
+      state.isRecordingVideo = true;
+      renderLoop();
+    } else {
+      recordStream = new MediaStream([...state.stream.getVideoTracks(), ...audioTracks]);
+      state.isRecordingVideo = true;
+    }
+
+    const mimeCandidates = [
+      'video/mp4;codecs=avc1,mp4a.40.2',
+      'video/mp4;codecs=avc1',
+      'video/mp4',
+      'video/webm;codecs=vp9,opus',
+      'video/webm'
+    ];
     const supportedMime = mimeCandidates.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+    const targetBitrate = state.videoTargetFps === 60 ? 14_000_000 : 8_000_000;
 
     state.recordedChunks = [];
     try {
-      state.mediaRecorder = supportedMime
-        ? new MediaRecorder(state.stream, { mimeType: supportedMime })
-        : new MediaRecorder(state.stream);
+      const options = { videoBitsPerSecond: targetBitrate };
+      if (supportedMime) options.mimeType = supportedMime;
+      state.mediaRecorder = new MediaRecorder(recordStream, options);
     } catch {
+      state.isRecordingVideo = false;
       return;
     }
 
@@ -949,12 +1123,23 @@
 
     state.mediaRecorder.onstop = () => {
       setTorch(false);
+      if (state.videoRenderRaf) {
+        cancelAnimationFrame(state.videoRenderRaf);
+        state.videoRenderRaf = null;
+      }
+      if (state.audioStream) {
+        state.audioStream.getTracks().forEach((t) => {
+          try { t.stop(); } catch {}
+        });
+        state.audioStream = null;
+      }
+
       const isMp4 = (state.mediaRecorder.mimeType || '').includes('mp4');
       const ext = isMp4 ? 'mp4' : 'webm';
       const blob = new Blob(state.recordedChunks, { type: state.mediaRecorder.mimeType || 'video/mp4' });
       const videoUrl = URL.createObjectURL(blob);
 
-      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, false);
+      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, false, false);
       const thumbUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.85);
 
       if (state.lastResult) {
@@ -962,7 +1147,10 @@
         if (state.lastResult.mp4Url) URL.revokeObjectURL(state.lastResult.mp4Url);
       }
 
-      const fileName = `MyJepret_VID_${getStamp()}.${ext}`;
+      const fpsLabel = Math.round(state.actualSensorFps || state.videoTargetFps);
+      const stabilTag = state.gyroStabilizerOn ? ' • Stabil' : '';
+      const fileName = `MyJepret_VID_${fpsLabel}fps_${getStamp()}.${ext}`;
+
       state.lastResult = {
         blob,
         fileName,
@@ -970,15 +1158,14 @@
         mp4Url: videoUrl,
         isMotion: false,
         isPureVideo: true,
-        metaText: `Video MyJepret (${ext.toUpperCase()}) • ${(blob.size / (1024 * 1024)).toFixed(2)} MB`
+        metaText: `Video ${fpsLabel}FPS (${ext.toUpperCase()})${stabilTag} • ${(blob.size / (1024 * 1024)).toFixed(2)} MB`
       };
 
       dom.lastThumbImg.src = thumbUrl;
-      dom.thumbTypeBadge.textContent = 'VID';
+      dom.thumbTypeBadge.textContent = `${fpsLabel}F`;
       openPreviewModal(state.lastResult);
     };
 
-    state.isRecordingVideo = true;
     state.videoSeconds = 0;
     dom.btnShutter.classList.add('recording');
     dom.videoTimerPill.classList.add('recording');
@@ -1069,7 +1256,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 9. Pratinjau & Unduh
+  // 10. Pratinjau & Unduh
   // --------------------------------------------------------------------------
   function openPreviewModal(result) {
     if (!result) return;
@@ -1083,15 +1270,20 @@
       dom.btnPlayLivePreview.classList.add('hidden');
       dom.previewHintText.classList.add('hidden');
       dom.previewLiveVideo.src = result.mp4Url;
+      dom.previewLiveVideo.muted = false; // Putar video dengan suara!
       dom.previewLiveVideo.loop = true;
       dom.previewLiveVideo.classList.add('playing');
-      dom.previewLiveVideo.play().catch(() => {});
+      dom.previewLiveVideo.play().catch(() => {
+        dom.previewLiveVideo.muted = true;
+        dom.previewLiveVideo.play().catch(() => {});
+      });
     } else if (result.isMotion && result.mp4Url) {
       dom.previewLiveBadge.textContent = 'LIVE';
       dom.previewLiveBadge.classList.remove('hidden');
       dom.btnPlayLivePreview.classList.remove('hidden');
       dom.previewHintText.classList.remove('hidden');
       dom.previewLiveVideo.src = result.mp4Url;
+      dom.previewLiveVideo.muted = true;
       dom.previewLiveVideo.classList.remove('playing');
       playLiveClipOnce();
     } else {
@@ -1108,6 +1300,7 @@
   function playLiveClipOnce() {
     const vid = dom.previewLiveVideo;
     if (!vid.src) return;
+    vid.muted = true;
     vid.loop = false;
     vid.currentTime = 0;
     vid.classList.add('playing');
@@ -1127,12 +1320,23 @@
   }
 
   // --------------------------------------------------------------------------
-  // 10. Event Listeners
+  // 11. Event Listeners
   // --------------------------------------------------------------------------
   function bindEvents() {
     dom.modeItems.forEach((item) => {
       item.addEventListener('click', () => switchCameraMode(item.dataset.mode));
     });
+
+    // Tombol Switch FPS 30 <-> 60 (Mode VIDEO)
+    dom.btnVideoFps.addEventListener('click', async () => {
+      if (state.isRecordingVideo) return;
+      state.videoTargetFps = state.videoTargetFps === 30 ? 60 : 30;
+      dom.btnVideoFps.dataset.fps = String(state.videoTargetFps);
+      await applyVideoFrameRateConstraint();
+    });
+
+    // Tombol Stabilizer Giroskop (Mode VIDEO)
+    dom.btnGyroStabilizer.addEventListener('click', toggleGyroStabilizer);
 
     let touchStartX = 0;
     let initialPinchDist = 0;
@@ -1250,6 +1454,7 @@
     });
 
     dom.btnFlipCamera.addEventListener('click', async () => {
+      if (state.isRecordingVideo) return;
       state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
       await startCamera({
         deviceId: state.facingMode === 'environment' ? state.mainRearDeviceId : null,
