@@ -13,7 +13,7 @@
 <body>
   <div id="retinaFlashOverlay" class="retina-flash-overlay" aria-hidden="true"></div>
 
-  <div class="ios-camera-shell">
+  <div id="cameraShell" class="ios-camera-shell" data-ratio="3:4" data-camera-mode="photo">
     <!-- Top Bar Bulat Minimalis (Kanan: Rasio • Foto Live • Pengaturan) -->
     <header class="ios-top-bar">
       <button id="btnFlash" class="ios-circle-btn" type="button" data-mode="off" aria-label="Mode Flash">
@@ -54,49 +54,60 @@
       </div>
     </header>
 
-    <!-- Viewfinder Utama -->
-    <main id="viewfinderStage" class="ios-viewfinder-stage" data-ratio="3:4" data-camera-mode="photo">
-      <video id="viewfinder" autoplay playsinline muted></video>
-      <canvas id="lensTransitionCanvas" class="lens-transition-canvas" aria-hidden="true"></canvas>
-      <div id="cameraGridOverlay" class="camera-grid-overlay hidden" aria-hidden="true">
-        <span></span><span></span><span></span><span></span>
-      </div>
-      <div id="portraitDepthOverlay" class="portrait-depth-overlay hidden" aria-hidden="true"></div>
-      <div id="focusRing" class="ios-focus-ring" aria-hidden="true"></div>
+    <!-- Area Bingkai Viewfinder (Berubah Dinamis 3:4 • 1:1 • 9:16) -->
+    <div class="ios-stage-wrapper">
+      <main id="viewfinderStage" class="ios-viewfinder-stage" data-ratio="3:4" data-camera-mode="photo">
+        <video id="viewfinder" autoplay playsinline muted></video>
+        <canvas id="lensTransitionCanvas" class="lens-transition-canvas" aria-hidden="true"></canvas>
+        <div id="cameraGridOverlay" class="camera-grid-overlay hidden" aria-hidden="true">
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <div id="portraitDepthOverlay" class="portrait-depth-overlay hidden" aria-hidden="true"></div>
+        <div id="focusRing" class="ios-focus-ring" aria-hidden="true"></div>
 
-      <!-- Indikator Lensa & Mode -->
-      <div class="ios-vf-badges">
-        <span id="lensStatusBadge" class="vf-pill">1.0x</span>
-        <span id="recBufferBadge" class="vf-pill vf-pill-accent">FOTO</span>
-      </div>
+        <!-- Indikator Lensa & Mode -->
+        <div class="ios-vf-badges">
+          <span id="lensStatusBadge" class="vf-pill">1.0x</span>
+          <span id="recBufferBadge" class="vf-pill vf-pill-accent">FOTO</span>
+        </div>
 
-      <div id="portraitLightingBadge" class="portrait-lighting-badge hidden">
-        CAHAYA ALAMI
-      </div>
+        <div id="portraitLightingBadge" class="portrait-lighting-badge hidden">
+          CAHAYA ALAMI
+        </div>
 
-      <!-- Pill Pilihan Flash (Off • Auto • Nyala/Kedip) -->
-      <div id="flashPickerTray" class="flash-picker-tray hidden" role="radiogroup" aria-label="Pilihan Flash">
-        <button type="button" class="flash-opt-btn active" data-flash-val="off" aria-label="Flash Mati">
-          <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
-            <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
-            <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-          </svg>
-        </button>
+        <!-- Pill Pilihan Flash (Off • Auto • Nyala/Kedip) -->
+        <div id="flashPickerTray" class="flash-picker-tray hidden" role="radiogroup" aria-label="Pilihan Flash">
+          <button type="button" class="flash-opt-btn active" data-flash-val="off" aria-label="Flash Mati">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
+              <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
+              <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            </svg>
+          </button>
 
-        <button type="button" class="flash-opt-btn" data-flash-val="auto" aria-label="Flash Otomatis">
-          <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
-            <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
-            <text x="16.2" y="21" fill="currentColor" font-size="8.5" font-weight="800" font-family="system-ui, sans-serif">A</text>
-          </svg>
-        </button>
+          <button type="button" class="flash-opt-btn" data-flash-val="auto" aria-label="Flash Otomatis">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
+              <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
+              <text x="16.2" y="21" fill="currentColor" font-size="8.5" font-weight="800" font-family="system-ui, sans-serif">A</text>
+            </svg>
+          </button>
 
-        <button type="button" class="flash-opt-btn" data-flash-val="on" aria-label="Flash Nyala">
-          <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
-            <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
-          </svg>
-        </button>
-      </div>
+          <button type="button" class="flash-opt-btn" data-flash-val="on" aria-label="Flash Nyala">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
+              <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
+            </svg>
+          </button>
+        </div>
 
+        <!-- Fallback Jika Kamera Gagal Dibuka -->
+        <div id="cameraFallback" class="camera-fallback hidden">
+          <p id="fallbackMessage">Kamera belum diizinkan atau sedang dipakai aplikasi lain.</p>
+          <button id="btnRetryCamera" type="button" class="retry-btn">Coba Lagi</button>
+        </div>
+      </main>
+    </div>
+
+    <!-- Kontrol Bawah: Slider Zoom • Dock Lensa • Carousel Mode • Galeri • Shutter • Putar Kamera -->
+    <footer class="ios-bottom-deck">
       <!-- Slider Zoom Halus -->
       <div id="zoomSliderTray" class="ios-zoom-slider-tray hidden">
         <span id="zoomSliderValue" class="zoom-slider-readout">1.0</span>
@@ -110,15 +121,6 @@
         <button id="btnLens20" class="lens-dot-btn" type="button" data-zoom="2.0">2</button>
       </div>
 
-      <!-- Fallback Jika Kamera Gagal Dibuka -->
-      <div id="cameraFallback" class="camera-fallback hidden">
-        <p id="fallbackMessage">Kamera belum diizinkan atau sedang dipakai aplikasi lain.</p>
-        <button id="btnRetryCamera" type="button" class="retry-btn">Coba Lagi</button>
-      </div>
-    </main>
-
-    <!-- Kontrol Bawah: Carousel Mode • Galeri • Shutter • Putar Kamera -->
-    <footer class="ios-bottom-deck">
       <div id="modeCarousel" class="ios-mode-carousel" role="tablist" aria-label="Mode Kamera">
         <div id="modeTrack" class="ios-mode-track" data-active-index="1">
           <button type="button" class="ios-mode-item" data-mode="portrait">POTRET</button>
