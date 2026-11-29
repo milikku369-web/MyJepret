@@ -104,7 +104,15 @@
       <!-- Baris Utama: Thumbnail Galeri Lokal | Tombol Shutter | Putar Kamera -->
       <div class="ios-shutter-row">
         <button id="btnLastPhoto" class="ios-gallery-thumb" type="button" aria-label="Buka Galeri Lokal">
-          <img id="lastThumbImg" alt="Galeri MyJepret" />
+          <!-- Ikon Placeholder Galeri saat belum ada foto -->
+          <div id="galleryPlaceholderIcon" class="gallery-placeholder-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8">
+              <rect x="3" y="4" width="18" height="16" rx="3" stroke-linejoin="round"/>
+              <circle cx="8.5" cy="9.5" r="1.5"/>
+              <path d="M21 15l-4.5-4.5a1.5 1.5 0 0 0-2.1 0L6 19" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <img id="lastThumbImg" class="hidden" alt="" />
           <span id="thumbTypeBadge" class="thumb-type-badge hidden">LIVE</span>
           <span id="galleryCountBadge" class="gallery-count-badge hidden">0</span>
         </button>
