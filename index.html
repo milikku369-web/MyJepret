@@ -14,12 +14,12 @@
   <div id="retinaFlashOverlay" class="retina-flash-overlay" aria-hidden="true"></div>
 
   <div class="ios-camera-shell">
-    <!-- Top Bar Bulat Minimalis -->
+    <!-- Top Bar Bulat Minimalis (Default: Flash OFF & Live OFF) -->
     <header class="ios-top-bar">
-      <button id="btnFlash" class="ios-circle-btn active" type="button" data-mode="auto" aria-label="Mode Flash">
+      <button id="btnFlash" class="ios-circle-btn" type="button" data-mode="off" aria-label="Mode Flash">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
           <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
-          <text x="16.2" y="21" fill="currentColor" font-size="8.5" font-weight="800" font-family="system-ui, sans-serif">A</text>
+          <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
         </svg>
       </button>
 
@@ -37,7 +37,7 @@
           <span id="ratioLabel">4:3</span>
         </button>
 
-        <button id="btnLiveToggle" class="ios-circle-btn active" type="button" aria-label="Live Photo">
+        <button id="btnLiveToggle" class="ios-circle-btn" type="button" aria-label="Live Photo">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
             <circle cx="12" cy="12" r="2.6" fill="currentColor"/>
             <circle cx="12" cy="12" r="6" stroke="currentColor" stroke-width="1.6"/>
@@ -57,7 +57,7 @@
       <!-- Indikator Lensa & Mode -->
       <div class="ios-vf-badges">
         <span id="lensStatusBadge" class="vf-pill">1.0x</span>
-        <span id="recBufferBadge" class="vf-pill vf-pill-accent">LIVE</span>
+        <span id="recBufferBadge" class="vf-pill vf-pill-accent">FOTO</span>
       </div>
 
       <div id="portraitLightingBadge" class="portrait-lighting-badge hidden">
@@ -66,14 +66,14 @@
 
       <!-- Pill Pilihan Flash (Off • Auto • Nyala/Kedip) -->
       <div id="flashPickerTray" class="flash-picker-tray hidden" role="radiogroup" aria-label="Pilihan Flash">
-        <button type="button" class="flash-opt-btn" data-flash-val="off" aria-label="Flash Mati">
+        <button type="button" class="flash-opt-btn active" data-flash-val="off" aria-label="Flash Mati">
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
             <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
             <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
           </svg>
         </button>
 
-        <button type="button" class="flash-opt-btn active" data-flash-val="auto" aria-label="Flash Otomatis">
+        <button type="button" class="flash-opt-btn" data-flash-val="auto" aria-label="Flash Otomatis">
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
             <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
             <text x="16.2" y="21" fill="currentColor" font-size="8.5" font-weight="800" font-family="system-ui, sans-serif">A</text>
