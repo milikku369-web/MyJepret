@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Gaya Kamera Minimalis Ala iOS + Pengaturan & Garis Kisi 3x3
+   MyJepret — Gaya Kamera Minimalis Ala iOS + Rasio Dinamis & Garis Kisi 3x3
    ========================================================================== */
 
 :root {
@@ -76,6 +76,7 @@ body {
   justify-content: space-between;
   padding: 10px 14px;
   min-height: 54px;
+  background: var(--bg-black);
 }
 
 .ios-top-right {
@@ -155,37 +156,59 @@ body {
 }
 
 /* ==========================================================================
-   2. Viewfinder Utama & Overlay
+   2. Area Viewfinder Dinamis (3:4 • 1:1 • 9:16 Full)
    ========================================================================== */
-.ios-viewfinder-stage {
+.ios-stage-wrapper {
   position: relative;
-  width: 100%;
   flex: 1;
-  margin: 0 auto;
-  overflow: hidden;
-  background: #08080a;
-  border-radius: 22px;
+  width: 100%;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: aspect-ratio 0.22s ease;
+  background: var(--bg-black);
+  overflow: hidden;
 }
 
+.ios-viewfinder-stage {
+  position: relative;
+  width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  background: #08080a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: aspect-ratio 0.22s ease, height 0.22s ease;
+}
+
+/* Mode 3:4 (Default) & 1:1 — Menyisakan bilah hitam atas-bawah seperti kamera bawaan */
 .ios-viewfinder-stage[data-ratio="3:4"] {
   aspect-ratio: 3 / 4;
-  max-height: 100%;
+  height: auto;
 }
 
 .ios-viewfinder-stage[data-ratio="1:1"] {
   aspect-ratio: 1 / 1;
-  max-height: 100%;
+  height: auto;
+}
+
+/* Mode 9:16 (Full) & Mode Video — Layar penuh hingga ke belakang tombol bawah */
+.ios-camera-shell[data-ratio="9:16"] .ios-stage-wrapper,
+.ios-camera-shell[data-camera-mode="video"] .ios-stage-wrapper {
+  position: absolute;
+  top: calc(54px + env(safe-area-inset-top, 0px));
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
 }
 
 .ios-viewfinder-stage[data-ratio="9:16"],
 .ios-viewfinder-stage[data-camera-mode="video"] {
   aspect-ratio: auto;
+  width: 100%;
   height: 100%;
-  border-radius: 18px;
 }
 
 #viewfinder {
@@ -221,7 +244,7 @@ body {
   transform: scale(0.84);
 }
 
-/* Garis Kisi / Grid 3x3 Viewfinder */
+/* Garis Kisi / Grid 3x3 Viewfinder (Otomatis ikut rasio 3:4, 1:1, 9:16) */
 .camera-grid-overlay {
   position: absolute;
   inset: 0;
@@ -235,7 +258,7 @@ body {
   top: 0;
   bottom: 0;
   width: 1px;
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.36);
 }
 
 .camera-grid-overlay span:nth-child(1) {
@@ -252,7 +275,7 @@ body {
   left: 0;
   right: 0;
   height: 1px;
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.36);
 }
 
 .camera-grid-overlay span:nth-child(3) {
@@ -322,7 +345,7 @@ body {
 
 .portrait-lighting-badge {
   position: absolute;
-  bottom: 66px;
+  bottom: 16px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 10;
@@ -334,6 +357,10 @@ body {
   font-weight: 800;
   letter-spacing: 0.05em;
   pointer-events: none;
+}
+
+.ios-camera-shell[data-ratio="9:16"] .portrait-lighting-badge {
+  bottom: 196px;
 }
 
 /* Pill Pilihan Flash (Off • Auto • Nyala) */
@@ -377,79 +404,6 @@ body {
   color: #000000;
 }
 
-/* Slider Zoom Halus */
-.ios-zoom-slider-tray {
-  position: absolute;
-  bottom: 64px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 15;
-  width: min(76%, 290px);
-  padding: 7px 14px;
-  border-radius: 999px;
-  background: rgba(20, 20, 22, 0.78);
-  border: 1px solid var(--glass-border);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.zoom-slider-readout {
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--ios-yellow);
-  min-width: 26px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-#zoomRangeInput {
-  flex: 1;
-  accent-color: var(--ios-yellow);
-  height: 4px;
-  cursor: pointer;
-}
-
-/* Dock Lensa 0.6x • 1x • 2x */
-.ios-lens-dock {
-  position: absolute;
-  bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 14;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
-  border-radius: 999px;
-  background: rgba(16, 16, 18, 0.64);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
-.lens-dot-btn {
-  min-width: 30px;
-  height: 30px;
-  padding: 0 7px;
-  border-radius: 999px;
-  border: none;
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--text-primary);
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: transform 0.16s ease, background-color 0.18s ease, color 0.18s ease;
-}
-
-.lens-dot-btn.active {
-  background: rgba(255, 255, 255, 0.22);
-  color: var(--ios-yellow);
-  transform: scale(1.08);
-}
-
 /* Fallback Error Kamera */
 .camera-fallback {
   position: absolute;
@@ -484,17 +438,88 @@ body {
 }
 
 /* ==========================================================================
-   3. Kontrol Bawah: Carousel Mode • Galeri • Shutter • Putar Kamera
+   3. Kontrol Bawah: Slider Zoom • Dock Lensa • Mode • Galeri • Shutter • Putar
    ========================================================================== */
 .ios-bottom-deck {
   position: relative;
   z-index: 20;
   background: var(--bg-black);
-  padding: 10px 18px 18px;
+  padding: 8px 18px 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 11px;
+}
+
+/* Pada 9:16 (Full) & Video, kontrol bawah melayang transparan di atas kamera */
+.ios-camera-shell[data-ratio="9:16"] .ios-bottom-deck,
+.ios-camera-shell[data-camera-mode="video"] .ios-bottom-deck {
+  margin-top: auto;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.25) 65%, rgba(0, 0, 0, 0) 100%);
+}
+
+/* Slider Zoom Halus */
+.ios-zoom-slider-tray {
+  width: min(76%, 290px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(20, 20, 22, 0.82);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.zoom-slider-readout {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ios-yellow);
+  min-width: 26px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+#zoomRangeInput {
+  flex: 1;
+  accent-color: var(--ios-yellow);
+  height: 4px;
+  cursor: pointer;
+}
+
+/* Dock Lensa 0.6x • 1x • 2x */
+.ios-lens-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: rgba(28, 28, 30, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.lens-dot-btn {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: transform 0.16s ease, background-color 0.18s ease, color 0.18s ease;
+}
+
+.lens-dot-btn.active {
+  background: rgba(255, 255, 255, 0.22);
+  color: var(--ios-yellow);
+  transform: scale(1.08);
 }
 
 .ios-mode-carousel {
@@ -642,7 +667,7 @@ body {
   height: 48px;
   border-radius: 50%;
   border: 1px solid var(--glass-border);
-  background: var(--surface-elevated);
+  background: rgba(28, 28, 30, 0.78);
   color: var(--text-primary);
   display: inline-flex;
   align-items: center;
