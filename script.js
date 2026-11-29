@@ -1,14 +1,15 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Galeri Lokal IndexedDB (Live Locked)
+   MyJepret — Mesin Kamera iPhone UI + Dual Storage Gallery (Live Locked)
    ========================================================================== */
 
 (() => {
   'use strict';
 
   const LENS_PROFILE_KEY = 'myjepret_lens_profile_v2';
-  const DB_NAME = 'MyJepretGalleryDB_v2';
+  const LS_GALLERY_KEY = 'myjepret_local_gallery_v1';
+  const DB_NAME = 'MyJepretGalleryDB_v3';
   const DB_VERSION = 1;
-  const STORE_NAME = 'mediaItems';
+  const STORE_NAME = 'mediaBlobs';
 
   const dom = {
     retinaFlashOverlay: document.getElementById('retinaFlashOverlay'),
@@ -124,7 +125,7 @@
     mainFlashStartIdx: 10,
     mainFlashEndIdx: 24,
 
-    // State Galeri Lokal & Item Aktif
+    // State Galeri Lokal
     galleryItems: [],
     activeItem: null,
     activeVideoObjectUrl: null
@@ -141,117 +142,175 @@
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // --------------------------------------------------------------------------
-  // 0. Penyimpanan Galeri Lokal Persisten (IndexedDB via ArrayBuffer)
+  // 0. Penyimpanan Galeri Lokal Berlapis (localStorage + IndexedDB)
   // --------------------------------------------------------------------------
-  function openGalleryDb() {
-    return new Promise((resolve, reject) => {
-      if (!window.indexedDB) {
-        reject(new Error('IndexedDB tidak didukung'));
-        return;
-      }
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = (e) => {
-        const db = e.target.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-        }
+  function dataUrlToBlob(dataUrl, fallbackMime = 'image/jpeg') {
+    const parts = dataUrl.split(',');
+    const mimeMatch = parts[0].match(/:(.*?);/);
+    const mime = mimeMatch ? mimeMatch[1] : fallbackMime;
+    const binStr = atob(parts[1]);
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  }
+
+  function createCompactThumbnailDataUrl(sourceDataUrl) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 480;
+        const scale = Math.min(1, maxW / (img.width || maxW));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * scale));
+        c.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = c.getContext('2d', { alpha: false });
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL('image/jpeg', 0.82));
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      img.onerror = () => resolve(sourceDataUrl);
+      img.src = sourceDataUrl;
     });
   }
 
-  async function saveMediaToLocalGallery(record) {
-    state.galleryItems.unshift(record);
-    refreshGalleryCountersAndThumb();
+  function openGalleryDbWithTimeout(timeoutMs = 1200) {
+    return Promise.race([
+      new Promise((resolve, reject) => {
+        if (!window.indexedDB) {
+          reject(new Error('No IndexedDB'));
+          return;
+        }
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('DB Timeout')), timeoutMs))
+    ]);
+  }
 
-    try {
-      const fileBuffer = await record.blob.arrayBuffer();
-      const mp4Buffer = record.mp4Blob ? await record.mp4Blob.arrayBuffer() : null;
+  function persistMetadataToLocalStorage() {
+    const serializable = state.galleryItems.map((it) => ({
+      id: it.id,
+      createdAt: it.createdAt,
+      fileName: it.fileName,
+      thumbDataUrl: it.compactThumbUrl || it.thumbDataUrl,
+      isMotion: it.isMotion,
+      isPureVideo: it.isPureVideo,
+      badgeText: it.badgeText,
+      metaText: it.metaText,
+      fileSize: it.fileSize || (it.blob ? it.blob.size : 0)
+    }));
 
-      const dbRecord = {
-        id: record.id,
-        createdAt: record.createdAt,
-        fileName: record.fileName,
-        mimeType: record.blob.type || 'image/jpeg',
-        fileBuffer,
-        fileSize: record.blob.size,
-        mp4Buffer,
-        mp4MimeType: record.mp4Blob ? (record.mp4Blob.type || 'video/mp4') : '',
-        thumbDataUrl: record.thumbDataUrl,
-        isMotion: record.isMotion,
-        isPureVideo: record.isPureVideo,
-        badgeText: record.badgeText,
-        metaText: record.metaText
-      };
-
-      const db = await openGalleryDb();
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).put(dbRecord);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-    } catch (err) {
-      console.warn('Gagal menulis ke IndexedDB:', err);
+    while (serializable.length > 0) {
+      try {
+        localStorage.setItem(LS_GALLERY_KEY, JSON.stringify(serializable));
+        return;
+      } catch {
+        // Jika kuota localStorage penuh, buang entri terlama
+        serializable.pop();
+      }
     }
   }
 
-  async function loadAllMediaFromLocalGallery() {
+  async function saveMediaToLocalGallery(record) {
+    record.compactThumbUrl = await createCompactThumbnailDataUrl(record.thumbDataUrl);
+    record.fileSize = record.blob ? record.blob.size : 0;
+
+    state.galleryItems.unshift(record);
+    refreshGalleryCountersAndThumb();
+    persistMetadataToLocalStorage();
+
+    // Simpan juga file penuh (Motion Photo / Video MP4) ke IndexedDB di latar belakang
     try {
-      const db = await openGalleryDb();
-      const rawItems = await new Promise((resolve, reject) => {
+      const fileBuffer = record.blob ? await record.blob.arrayBuffer() : null;
+      const mp4Buffer = record.mp4Blob ? await record.mp4Blob.arrayBuffer() : null;
+      const db = await openGalleryDbWithTimeout();
+
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put({
+          id: record.id,
+          fileBuffer,
+          mimeType: record.blob ? record.blob.type : 'image/jpeg',
+          mp4Buffer,
+          mp4MimeType: record.mp4Blob ? record.mp4Blob.type : 'video/mp4',
+          fullStillDataUrl: record.thumbDataUrl
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {}
+  }
+
+  async function loadAllMediaFromLocalGallery() {
+    // 1. Muat langsung secara sinkron dari localStorage (dijamin instan & anti-gagal)
+    let baseList = [];
+    try {
+      const rawJson = localStorage.getItem(LS_GALLERY_KEY);
+      if (rawJson) {
+        const parsed = JSON.parse(rawJson);
+        if (Array.isArray(parsed)) {
+          baseList = parsed.map((meta) => ({
+            id: meta.id,
+            createdAt: meta.createdAt || Date.now(),
+            fileName: meta.fileName || 'MyJepret.jpg',
+            blob: meta.thumbDataUrl ? dataUrlToBlob(meta.thumbDataUrl, meta.isPureVideo ? 'video/mp4' : 'image/jpeg') : null,
+            thumbDataUrl: meta.thumbDataUrl,
+            compactThumbUrl: meta.thumbDataUrl,
+            mp4Blob: null,
+            isMotion: Boolean(meta.isMotion),
+            isPureVideo: Boolean(meta.isPureVideo),
+            badgeText: meta.badgeText || 'JPG',
+            metaText: meta.metaText || '',
+            fileSize: meta.fileSize || 0
+          }));
+        }
+      }
+    } catch {}
+
+    state.galleryItems = baseList;
+    if (state.galleryItems.length > 0 && !state.activeItem) {
+      state.activeItem = state.galleryItems[0];
+    }
+    refreshGalleryCountersAndThumb();
+
+    // 2. Perkaya item dengan Blob resolusi penuh & video Motion Photo dari IndexedDB jika tersedia
+    try {
+      const db = await openGalleryDbWithTimeout();
+      const blobRows = await new Promise((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readonly');
         const req = tx.objectStore(STORE_NAME).getAll();
         req.onsuccess = () => resolve(req.result || []);
         req.onerror = () => reject(req.error);
       });
 
-      rawItems.sort((a, b) => b.createdAt - a.createdAt);
-
-      state.galleryItems = rawItems.map((raw) => {
-        const blob = raw.fileBuffer
-          ? new Blob([raw.fileBuffer], { type: raw.mimeType || 'image/jpeg' })
-          : raw.blob;
-        const mp4Blob = raw.mp4Buffer
-          ? new Blob([raw.mp4Buffer], { type: raw.mp4MimeType || 'video/mp4' })
-          : (raw.mp4Blob || null);
-
-        return {
-          id: raw.id,
-          createdAt: raw.createdAt,
-          fileName: raw.fileName,
-          blob,
-          thumbDataUrl: raw.thumbDataUrl,
-          mp4Blob,
-          isMotion: Boolean(raw.isMotion),
-          isPureVideo: Boolean(raw.isPureVideo),
-          badgeText: raw.badgeText || 'JPG',
-          metaText: raw.metaText || ''
-        };
-      });
-
-      if (state.galleryItems.length > 0 && !state.activeItem) {
-        state.activeItem = state.galleryItems[0];
+      const blobMap = new Map(blobRows.map((r) => [r.id, r]));
+      for (const item of state.galleryItems) {
+        const row = blobMap.get(item.id);
+        if (!row) continue;
+        if (row.fileBuffer) {
+          item.blob = new Blob([row.fileBuffer], { type: row.mimeType || 'image/jpeg' });
+          item.fileSize = item.blob.size;
+        }
+        if (row.mp4Buffer) {
+          item.mp4Blob = new Blob([row.mp4Buffer], { type: row.mp4MimeType || 'video/mp4' });
+        }
+        if (row.fullStillDataUrl) {
+          item.thumbDataUrl = row.fullStillDataUrl;
+        }
       }
       refreshGalleryCountersAndThumb();
-    } catch (err) {
-      console.warn('Gagal membaca IndexedDB:', err);
-    }
+    } catch {}
   }
 
   async function deleteMediaFromLocalGallery(id) {
     state.galleryItems = state.galleryItems.filter((item) => item.id !== id);
-    try {
-      const db = await openGalleryDb();
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).delete(id);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-    } catch {}
-
+    persistMetadataToLocalStorage();
     refreshGalleryCountersAndThumb();
     renderGalleryGrid();
 
@@ -263,13 +322,29 @@
         switchPreviewTab('gallery');
       }
     }
+
+    try {
+      const db = await openGalleryDbWithTimeout();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {}
   }
 
   async function clearAllLocalGallery() {
     state.galleryItems = [];
     state.activeItem = null;
+    try { localStorage.removeItem(LS_GALLERY_KEY); } catch {}
+
+    refreshGalleryCountersAndThumb();
+    renderGalleryGrid();
+    switchPreviewTab('gallery');
+
     try {
-      const db = await openGalleryDb();
+      const db = await openGalleryDbWithTimeout();
       await new Promise((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');
         tx.objectStore(STORE_NAME).clear();
@@ -277,10 +352,6 @@
         tx.onerror = () => reject(tx.error);
       });
     } catch {}
-
-    refreshGalleryCountersAndThumb();
-    renderGalleryGrid();
-    switchPreviewTab('gallery');
   }
 
   function refreshGalleryCountersAndThumb() {
@@ -1481,7 +1552,7 @@
 
   function renderGalleryGrid() {
     const items = state.galleryItems;
-    const totalBytes = items.reduce((acc, it) => acc + (it.blob ? it.blob.size : 0), 0);
+    const totalBytes = items.reduce((acc, it) => acc + (it.fileSize || (it.blob ? it.blob.size : 0)), 0);
     const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
     dom.galleryStorageInfo.textContent = `${items.length} file (${totalMb} MB)`;
 
@@ -1540,8 +1611,11 @@
   }
 
   function downloadActiveMedia() {
-    if (!state.activeItem || !state.activeItem.blob) return;
-    const downloadUrl = URL.createObjectURL(state.activeItem.blob);
+    if (!state.activeItem) return;
+    const blobToSave = state.activeItem.blob || (state.activeItem.thumbDataUrl ? dataUrlToBlob(state.activeItem.thumbDataUrl) : null);
+    if (!blobToSave) return;
+
+    const downloadUrl = URL.createObjectURL(blobToSave);
     const a = document.createElement('a');
     a.href = downloadUrl;
     a.download = state.activeItem.fileName;
