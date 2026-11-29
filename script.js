@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Peak-Flash Live Photo & Instant Gallery
+   MyJepret — Mesin Kamera iPhone UI + Silky 30fps Peak-Flash Live Photo
    ========================================================================== */
 
 (() => {
@@ -84,6 +84,27 @@
     bufferCanvas: document.getElementById('bufferCanvas')
   };
 
+  // Pre-allocated Zero-GC Canvas Pool (72 slot siap pakai untuk 30fps mulus)
+  const POOL_SIZE = 72;
+  const framePool = Array.from({ length: POOL_SIZE }, () => {
+    const c = document.createElement('canvas');
+    c.width = 960;
+    c.height = 1280;
+    const ctx = c.getContext('2d', { alpha: false, desynchronized: true });
+    return { canvas: c, ctx };
+  });
+  let poolCursor = 0;
+
+  function acquirePooledCanvas(w, h) {
+    const slot = framePool[poolCursor];
+    poolCursor = (poolCursor + 1) % POOL_SIZE;
+    if (slot.canvas.width !== w || slot.canvas.height !== h) {
+      slot.canvas.width = w;
+      slot.canvas.height = h;
+    }
+    return slot;
+  }
+
   const state = {
     stream: null,
     audioStream: null,
@@ -114,16 +135,16 @@
     videoTimerInterval: null,
     videoSeconds: 0,
 
-    // Live Photo HD 24fps
+    // Live Photo Silky 30fps
     liveRaf: null,
     lastSampleTs: 0,
     preBuffer: [],
     postFrames: [],
-    postTargetCount: 32,
+    postTargetCount: 36,
     isCollectingPost: false,
-    liveFps: 24,
+    liveFps: 30,
     mainFlashStartIdx: 8,
-    mainFlashEndIdx: 22,
+    mainFlashEndIdx: 24,
     peakStillDataUrl: null,
 
     // State Galeri Lokal
@@ -241,12 +262,10 @@
   function syncOpenGalleryModalIfNeeded(updatedRecord) {
     if (dom.previewModal.classList.contains('hidden')) return;
 
-    // Jika tab Grid Galeri sedang terbuka, langsung render ulang kartu terbaru
     if (!dom.galleryGridPane.classList.contains('hidden')) {
       renderGalleryGrid();
     }
 
-    // Jika user sedang melihat item ini di pratinjau tunggal saat encoding LIVE baru selesai
     if (
       !dom.singlePreviewPane.classList.contains('hidden') &&
       state.activeItem &&
@@ -771,26 +790,23 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. HD Smooth 24fps Canvas Frame Sampler
+  // 4. Zero-GC Silky 30fps Ring-Buffer Frame Sampler
   // --------------------------------------------------------------------------
   function clearAllLiveBuffers() {
     state.preBuffer.length = 0;
     state.postFrames.length = 0;
   }
 
-  function captureSynchronousFrameCanvas() {
+  function capturePooledFrameCanvas() {
     const vid = dom.viewfinder;
     if (!vid || vid.readyState < 2 || !vid.videoWidth || !vid.videoHeight) return null;
 
     const { width: fw, height: fh } = getLiveClipDimensions();
-    const frameCanvas = document.createElement('canvas');
-    frameCanvas.width = fw;
-    frameCanvas.height = fh;
-    const fCtx = frameCanvas.getContext('2d', { alpha: false });
+    const slot = acquirePooledCanvas(fw, fh);
     const isPortrait = state.cameraMode === 'portrait';
 
-    const ok = drawCroppedSource(vid, vid.videoWidth, vid.videoHeight, frameCanvas, fCtx, isPortrait);
-    return ok ? frameCanvas : null;
+    const ok = drawCroppedSource(vid, vid.videoWidth, vid.videoHeight, slot.canvas, slot.ctx, isPortrait);
+    return ok ? slot.canvas : null;
   }
 
   function startLiveSampler() {
@@ -803,9 +819,9 @@
       state.liveRaf = requestAnimationFrame(tick);
       if (state.cameraMode === 'video' || state.isSwitchingLens) return;
       if (!state.liveEnabled && !state.isCollectingPost) return;
-      if (now - state.lastSampleTs < frameIntervalMs) return;
+      if (now - state.lastSampleTs < frameIntervalMs - 2) return;
 
-      const frameCanvas = captureSynchronousFrameCanvas();
+      const frameCanvas = capturePooledFrameCanvas();
       if (!frameCanvas) return;
 
       state.lastSampleTs = now;
@@ -816,7 +832,7 @@
         }
       } else if (state.liveEnabled) {
         state.preBuffer.push(frameCanvas);
-        while (state.preBuffer.length > 32) {
+        while (state.preBuffer.length > 34) {
           state.preBuffer.shift();
         }
       }
@@ -1135,9 +1151,7 @@
   }
 
   function snapFullResStillToBuffer(isPortrait) {
-    if (drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) {
-      state.peakStillDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.96);
-    }
+    drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait);
   }
 
   async function runFlashTimeline(postDurationTargetMs, canUseFlash, isPortrait) {
@@ -1160,7 +1174,6 @@
     if (state.flashMode === 'on') {
       state.mainFlashStartIdx = Math.max(0, state.postFrames.length);
       await setTorch(true);
-      // Tunggu 420ms agar AE & lampu LED mencapai puncak cahaya sebelum menjepret foto statik
       await sleep(420);
       snapFullResStillToBuffer(isPortrait);
       await sleep(140);
@@ -1174,7 +1187,7 @@
       return;
     }
 
-    // Mode KEDIP: pre-flash singkat lalu main flash dengan jeda cukup untuk AE sensor
+    // Mode KEDIP: pre-flash singkat lalu main flash dengan jeda AE sensor
     await setTorch(true);
     await sleep(160);
     await setTorch(false);
@@ -1183,7 +1196,6 @@
 
     state.mainFlashStartIdx = Math.max(0, state.postFrames.length);
     await setTorch(true);
-    // Tunggu 440ms hingga lampu LED menyala terang stabil di sensor sebelum ambil still
     await sleep(440);
     snapFullResStillToBuffer(isPortrait);
     await sleep(140);
@@ -1215,24 +1227,19 @@
         }
       }
 
-      // Jika saat snapFullResStillToBuffer cahaya flash belum mencapai puncak dibanding frame puncak di postFrames,
-      // gunakan frame puncak paling terang dari postFrames HD (960x1280) agar foto statik pasti menyala
       if (canUseFlash) {
-        const currentStillScore = state.peakStillDataUrl ? scoreCanvasBrightnessFast(dom.bufferCanvas) : -1;
+        const currentStillScore = scoreCanvasBrightnessFast(dom.bufferCanvas);
         if (bestScore > currentStillScore + 4) {
           bufferCtx.save();
           bufferCtx.imageSmoothingEnabled = true;
           bufferCtx.imageSmoothingQuality = 'high';
           bufferCtx.drawImage(frames[bestIdx], 0, 0, dom.bufferCanvas.width, dom.bufferCanvas.height);
           bufferCtx.restore();
-          state.peakStillDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.96);
         }
       }
     }
 
-    if (!state.peakStillDataUrl) {
-      snapFullResStillToBuffer(isPortrait);
-    }
+    state.peakStillDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.96);
 
     if (!state.peakStillDataUrl) return null;
 
@@ -1308,7 +1315,7 @@
           timestamp: i * frameDurationUs,
           duration: frameDurationUs
         });
-        encoder.encode(vf, { keyFrame: i === 0 || i % 24 === 0 });
+        encoder.encode(vf, { keyFrame: i === 0 || i % 30 === 0 });
         vf.close();
       }
 
@@ -1386,7 +1393,7 @@
         recorder.start(100);
 
         let idx = 0;
-        const intervalMs = Math.max(25, Math.round(1000 / fps));
+        const intervalMs = Math.max(20, Math.round(1000 / fps));
         const timer = setInterval(() => {
           if (idx >= frameCanvases.length) {
             clearInterval(timer);
@@ -1605,8 +1612,8 @@
       (state.facingMode === 'user' || state.supportsTorch);
 
     state.postFrames.length = 0;
-    const missingFromPre = state.liveEnabled ? Math.max(0, 32 - state.preBuffer.length) : 0;
-    state.postTargetCount = state.liveEnabled ? (32 + missingFromPre) : 20;
+    const missingFromPre = state.liveEnabled ? Math.max(0, 34 - state.preBuffer.length) : 0;
+    state.postTargetCount = state.liveEnabled ? Math.min(38, 34 + missingFromPre) : 22;
     const postDurationTargetMs = Math.round((state.postTargetCount / state.liveFps) * 1000);
 
     state.isCollectingPost = state.liveEnabled || canUseFlash;
@@ -1631,8 +1638,6 @@
       let badgeText = state.cameraMode === 'portrait' ? 'PT' : 'JPG';
       let metaText = `${state.cameraMode === 'portrait' ? 'Mode Potret' : 'Foto'} (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
 
-      // Simpan foto ke galeri lokal SEGERA sebelum encoding video berjalan,
-      // agar langsung muncul begitu user membuka galeri tanpa harus tutup-buka ulang
       await saveMediaToLocalGallery({
         id: recordId,
         createdAt: Date.now(),
@@ -1822,8 +1827,9 @@
 
     const startPlayback = () => {
       vid.currentTime = 0;
-      vid.classList.add('playing');
-      vid.play().catch(() => {});
+      vid.play().then(() => {
+        vid.classList.add('playing');
+      }).catch(() => {});
     };
 
     vid.onended = () => {
@@ -2047,8 +2053,9 @@
       const vid = dom.previewLiveVideo;
       vid.loop = true;
       vid.currentTime = 0;
-      vid.classList.add('playing');
-      vid.play().catch(() => {});
+      vid.play().then(() => {
+        vid.classList.add('playing');
+      }).catch(() => {});
     });
 
     const stopHold = () => {
