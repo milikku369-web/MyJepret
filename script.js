@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + High-Res Output (Live Photo Locked)
+   MyJepret — Mesin Kamera iPhone UI + Balanced High-Res (Live Photo Locked)
    ========================================================================== */
 
 (() => {
@@ -324,13 +324,13 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Resolusi Tinggi (Kelipatan 16 untuk Encoder AVC) & Sharp Crop
+  // 2. Dimensi Tajam & Ringan (Kelipatan 16 untuk Hardware AVC Encoder)
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio) {
     if (state.cameraMode === 'video') return { width: 1088, height: 1920 };
-    if (ratio === '1:1') return { width: 1440, height: 1440 };
-    if (ratio === '9:16') return { width: 1088, height: 1920 };
-    return { width: 1440, height: 1920 };
+    if (ratio === '1:1') return { width: 1088, height: 1088 };
+    if (ratio === '9:16') return { width: 864, height: 1536 };
+    return { width: 1088, height: 1440 };
   }
 
   function scoreBitmapBrightnessFast(bmp) {
@@ -374,7 +374,7 @@
 
     targetCtx.save();
     targetCtx.imageSmoothingEnabled = true;
-    targetCtx.imageSmoothingQuality = 'high';
+    targetCtx.imageSmoothingQuality = 'medium';
     if (state.facingMode === 'user') {
       targetCtx.translate(tw, 0);
       targetCtx.scale(-1, 1);
@@ -507,7 +507,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Pembukaan Kamera Full HD+ & Sistem Animasi Zoom Halus
+  // 5. Pembukaan Kamera Full HD Seimbang & Sistem Animasi Zoom Halus
   // --------------------------------------------------------------------------
   function stopCurrentStream() {
     stopLiveSampler();
@@ -565,8 +565,8 @@
 
     const desiredFps = state.cameraMode === 'video' ? state.videoTargetFps : 30;
     const baseConstraints = {
-      width: { ideal: 2560, min: 1280 },
-      height: { ideal: 1920, min: 720 },
+      width: { ideal: 1920, max: 1920 },
+      height: { ideal: 1440, max: 1440 },
       frameRate: { ideal: desiredFps, max: 60 }
     };
     if (chosenDeviceId) {
@@ -579,13 +579,13 @@
     try {
       stream = await Promise.race([
         navigator.mediaDevices.getUserMedia({ video: baseConstraints, audio: false }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 2000))
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 1800))
       ]);
     } catch {
       try {
         const fallbackConstraints = {
-          width: { ideal: 1920 },
-          height: { ideal: 1080 }
+          width: { ideal: 1280 },
+          height: { ideal: 960 }
         };
         if (chosenDeviceId) fallbackConstraints.deviceId = { exact: chosenDeviceId };
         else fallbackConstraints.facingMode = { ideal: state.facingMode };
@@ -862,7 +862,7 @@
     if (!frames || frames.length === 0) {
       if (!drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) return null;
       return {
-        dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.97),
+        dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.95),
         bestPostIdx: 0
       };
     }
@@ -892,13 +892,13 @@
     );
 
     return {
-      dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.97),
+      dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.95),
       bestPostIdx: bestIdx
     };
   }
 
   // --------------------------------------------------------------------------
-  // 7. Pengemas Android Motion Photo (.JPG) (LOCKED — Jangan Diubah)
+  // 7. Pengemas Android Motion Photo (.JPG) (Hardware-Accelerated Encode)
   // --------------------------------------------------------------------------
   function dataUrlToUint8Array(dataUrl) {
     const base64 = dataUrl.split(',')[1];
@@ -928,8 +928,9 @@
       codec: 'avc1.42E01F',
       width,
       height,
-      bitrate: 8_000_000,
-      framerate: fps
+      bitrate: 4_800_000,
+      framerate: fps,
+      hardwareAcceleration: 'prefer-hardware'
     });
 
     const workCanvas = document.createElement('canvas');
@@ -1026,7 +1027,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 8. Perekaman VIDEO Full HD High-Bitrate & Pengambilan FOTO / POTRET
+  // 8. Perekaman VIDEO Full HD & Pengambilan FOTO / POTRET
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -1059,7 +1060,7 @@
       'video/webm'
     ];
     const supportedMime = mimeCandidates.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
-    const targetBitrate = state.videoTargetFps === 60 ? 22_000_000 : 16_000_000;
+    const targetBitrate = state.videoTargetFps === 60 ? 16_000_000 : 12_000_000;
 
     state.recordedChunks = [];
     try {
@@ -1092,7 +1093,7 @@
       dom.bufferCanvas.width = vidSize.width;
       dom.bufferCanvas.height = vidSize.height;
       drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, false);
-      const thumbUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.92);
+      const thumbUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.9);
 
       if (state.lastResult) {
         if (state.lastResult.stillUrl) URL.revokeObjectURL(state.lastResult.stillUrl);
