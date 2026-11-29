@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Dual Storage Gallery (Auto-Save)
+   MyJepret — Mesin Kamera iPhone UI + Dual-Engine Motion Photo (.JPG)
    ========================================================================== */
 
 (() => {
@@ -169,7 +169,6 @@
     }
   }
 
-  // Ekstraktor otomatis jika file JPG menyimpan MP4 Motion Photo di bagian akhir
   async function extractMp4BlobFromMotionJpg(jpgBlob) {
     if (!jpgBlob) return null;
     try {
@@ -1207,7 +1206,8 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Pengemas Android Motion Photo (.JPG) dengan Fallback Encoder
+  // 7. Dual-Engine MP4 Encoder (WebCodecs + Canvas MediaRecorder Fallback)
+  //    & Pengemas Motion Photo Samsung/Google (.JPG)
   // --------------------------------------------------------------------------
   function dataUrlToUint8Array(dataUrl) {
     const base64 = dataUrl.split(',')[1];
@@ -1217,99 +1217,168 @@
     return bytes;
   }
 
-  async function encodeBitmapsToMp4(bitmaps, width, height, fps, isPortrait) {
+  async function encodeBitmapsViaWebCodecs(bitmaps, width, height, fps, isPortrait) {
     if (!window.Mp4Muxer || typeof VideoEncoder === 'undefined' || bitmaps.length === 0) return null;
 
-    const { Muxer, ArrayBufferTarget } = window.Mp4Muxer;
-    const target = new ArrayBufferTarget();
-    const muxer = new Muxer({
-      target,
-      video: { codec: 'avc', width, height },
-      fastStart: 'in-memory'
-    });
-
-    let hadEncoderError = false;
-    const encoder = new VideoEncoder({
-      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-      error: () => {
-        hadEncoderError = true;
-      }
-    });
-
-    const configCandidates = [
-      {
-        codec: 'avc1.42E01F',
-        width,
-        height,
-        bitrate: 4_500_000,
-        framerate: fps,
-        hardwareAcceleration: 'prefer-hardware'
-      },
-      {
-        codec: 'avc1.42001E',
-        width,
-        height,
-        bitrate: 3_500_000,
-        framerate: fps
-      }
-    ];
-
-    let configured = false;
-    for (const cfg of configCandidates) {
-      try {
-        if (typeof VideoEncoder.isConfigSupported === 'function') {
-          const check = await VideoEncoder.isConfigSupported(cfg);
-          if (!check.supported) continue;
-        }
-        encoder.configure(cfg);
-        configured = true;
-        break;
-      } catch {}
-    }
-
-    if (!configured) {
-      try { encoder.close(); } catch {}
-      return null;
-    }
-
-    const workCanvas = document.createElement('canvas');
-    workCanvas.width = width;
-    workCanvas.height = height;
-    const workCtx = workCanvas.getContext('2d', { alpha: false });
-    const frameDurationUs = Math.round(1_000_000 / fps);
-
-    for (let i = 0; i < bitmaps.length; i++) {
-      if (hadEncoderError) break;
-      const bmp = bitmaps[i];
-      if (!bmp || !bmp.width || !bmp.height) continue;
-
-      drawCroppedSource(bmp, bmp.width, bmp.height, workCanvas, workCtx, isPortrait);
-      const vf = new VideoFrame(workCanvas, {
-        timestamp: i * frameDurationUs,
-        duration: frameDurationUs
+    try {
+      const { Muxer, ArrayBufferTarget } = window.Mp4Muxer;
+      const target = new ArrayBufferTarget();
+      const muxer = new Muxer({
+        target,
+        video: { codec: 'avc', width, height },
+        fastStart: 'in-memory'
       });
-      encoder.encode(vf, { keyFrame: i === 0 || i % 24 === 0 });
-      vf.close();
-    }
 
-    if (hadEncoderError) {
-      try { encoder.close(); } catch {}
+      let hadEncoderError = false;
+      const encoder = new VideoEncoder({
+        output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        error: () => {
+          hadEncoderError = true;
+        }
+      });
+
+      const configs = [
+        { codec: 'avc1.42001E', width, height, bitrate: 3_500_000, framerate: fps },
+        { codec: 'avc1.42E01F', width, height, bitrate: 4_000_000, framerate: fps }
+      ];
+
+      let configured = false;
+      for (const cfg of configs) {
+        try {
+          if (typeof VideoEncoder.isConfigSupported === 'function') {
+            const res = await VideoEncoder.isConfigSupported(cfg);
+            if (!res.supported) continue;
+          }
+          encoder.configure(cfg);
+          configured = true;
+          break;
+        } catch {}
+      }
+
+      if (!configured) {
+        try { encoder.close(); } catch {}
+        return null;
+      }
+
+      const workCanvas = document.createElement('canvas');
+      workCanvas.width = width;
+      workCanvas.height = height;
+      const workCtx = workCanvas.getContext('2d', { alpha: false });
+      const frameDurationUs = Math.round(1_000_000 / fps);
+
+      for (let i = 0; i < bitmaps.length; i++) {
+        if (hadEncoderError) break;
+        const bmp = bitmaps[i];
+        if (!bmp || !bmp.width || !bmp.height) continue;
+
+        drawCroppedSource(bmp, bmp.width, bmp.height, workCanvas, workCtx, isPortrait);
+        const vf = new VideoFrame(workCanvas, {
+          timestamp: i * frameDurationUs,
+          duration: frameDurationUs
+        });
+        encoder.encode(vf, { keyFrame: i === 0 || i % 24 === 0 });
+        vf.close();
+      }
+
+      if (hadEncoderError) {
+        try { encoder.close(); } catch {}
+        return null;
+      }
+
+      await encoder.flush();
+      encoder.close();
+      muxer.finalize();
+
+      const mp4Bytes = new Uint8Array(target.buffer);
+      if (
+        mp4Bytes.byteLength < 2048 ||
+        mp4Bytes[4] !== 0x66 || mp4Bytes[5] !== 0x74 ||
+        mp4Bytes[6] !== 0x79 || mp4Bytes[7] !== 0x70
+      ) {
+        return null;
+      }
+      return mp4Bytes;
+    } catch {
       return null;
     }
+  }
 
-    await encoder.flush();
-    encoder.close();
-    muxer.finalize();
+  async function encodeBitmapsViaCanvasRecorder(bitmaps, width, height, fps, isPortrait) {
+    if (typeof MediaRecorder === 'undefined' || bitmaps.length === 0) return null;
 
-    const mp4Bytes = new Uint8Array(target.buffer);
-    if (
-      mp4Bytes.byteLength < 2048 ||
-      mp4Bytes[4] !== 0x66 || mp4Bytes[5] !== 0x74 ||
-      mp4Bytes[6] !== 0x79 || mp4Bytes[7] !== 0x70
-    ) {
-      return null;
-    }
-    return mp4Bytes;
+    const mimeList = [
+      'video/mp4;codecs=avc1',
+      'video/mp4',
+      'video/webm;codecs=vp9',
+      'video/webm'
+    ];
+    const mime = mimeList.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+    if (!mime) return null;
+
+    return new Promise((resolve) => {
+      try {
+        const recCanvas = document.createElement('canvas');
+        recCanvas.width = width;
+        recCanvas.height = height;
+        const recCtx = recCanvas.getContext('2d', { alpha: false });
+
+        // Gambar frame pertama sebelum captureStream dimulai
+        drawCroppedSource(bitmaps[0], bitmaps[0].width, bitmaps[0].height, recCanvas, recCtx, isPortrait);
+
+        const stream = recCanvas.captureStream(fps);
+        const recorder = new MediaRecorder(stream, {
+          mimeType: mime,
+          videoBitsPerSecond: 3_500_000
+        });
+        const chunks = [];
+
+        recorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) chunks.push(e.data);
+        };
+
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((t) => {
+            try { t.stop(); } catch {}
+          });
+          if (chunks.length === 0) {
+            resolve(null);
+            return;
+          }
+          const blob = new Blob(chunks, { type: mime });
+          const buf = await blob.arrayBuffer();
+          resolve(new Uint8Array(buf));
+        };
+
+        recorder.start(100);
+
+        let idx = 0;
+        const intervalMs = Math.max(20, Math.round(1000 / fps));
+        const timer = setInterval(() => {
+          if (idx >= bitmaps.length) {
+            clearInterval(timer);
+            setTimeout(() => {
+              if (recorder.state !== 'inactive') recorder.stop();
+            }, 80);
+            return;
+          }
+          const bmp = bitmaps[idx++];
+          if (bmp && bmp.width && bmp.height) {
+            drawCroppedSource(bmp, bmp.width, bmp.height, recCanvas, recCtx, isPortrait);
+          }
+        }, intervalMs);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function encodeBitmapsToMp4(bitmaps, width, height, fps, isPortrait) {
+    // 1. Coba Hardware WebCodecs MP4 lebih dulu (cepat & murni H.264 MP4)
+    const webCodecsBytes = await encodeBitmapsViaWebCodecs(bitmaps, width, height, fps, isPortrait);
+    if (webCodecsBytes) return webCodecsBytes;
+
+    // 2. Fallback otomatis ke Canvas MediaRecorder agar Live Photo tidak pernah gagal
+    return await encodeBitmapsViaCanvasRecorder(bitmaps, width, height, fps, isPortrait);
   }
 
   function buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, presentationTimestampUs) {
@@ -1321,7 +1390,11 @@
       }
     }
     const cleanJpeg = stillJpegBytes.subarray(0, eoiPos);
-    const mp4Length = mp4Bytes.byteLength;
+
+    // Penanda Samsung MotionPhoto_Data tepat sebelum MP4 agar Galeri Samsung & Google Photos sama-sama mendeteksinya
+    const enc = new TextEncoder();
+    const samsungMarker = enc.encode('MotionPhoto_Data');
+    const mp4LengthWithMarker = samsungMarker.byteLength + mp4Bytes.byteLength;
 
     const xmpNamespace = 'http://ns.adobe.com/xap/1.0/\0';
     const xmpXml =
@@ -1335,15 +1408,14 @@
       `GCamera:MotionPhoto="1" GCamera:MotionPhotoVersion="1" ` +
       `GCamera:MotionPhotoPresentationTimestampUs="${presentationTimestampUs}" ` +
       `GCamera:MicroVideo="1" GCamera:MicroVideoVersion="1" ` +
-      `GCamera:MicroVideoOffset="${mp4Length}" ` +
+      `GCamera:MicroVideoOffset="${mp4Bytes.byteLength}" ` +
       `GCamera:MicroVideoPresentationTimestampUs="${presentationTimestampUs}">` +
       `<Container:Directory><rdf:Seq>` +
       `<rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary" Item:Length="0" Item:Padding="0"/></rdf:li>` +
-      `<rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto" Item:Length="${mp4Length}" Item:Padding="0"/></rdf:li>` +
+      `<rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto" Item:Length="${mp4Bytes.byteLength}" Item:Padding="${samsungMarker.byteLength}"/></rdf:li>` +
       `</rdf:Seq></Container:Directory>` +
       `</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
 
-    const enc = new TextEncoder();
     const nsBytes = enc.encode(xmpNamespace);
     const xmlBytes = enc.encode(xmpXml);
     const payloadLen = 2 + nsBytes.length + xmlBytes.length;
@@ -1357,7 +1429,7 @@
     app1.set(xmlBytes, 4 + nsBytes.length);
 
     const body = cleanJpeg.subarray(2);
-    const output = new Uint8Array(2 + app1.length + body.length + mp4Length);
+    const output = new Uint8Array(2 + app1.length + body.length + mp4LengthWithMarker);
     let offset = 0;
     output[0] = 0xff;
     output[1] = 0xd8;
@@ -1366,6 +1438,8 @@
     offset += app1.length;
     output.set(body, offset);
     offset += body.length;
+    output.set(samsungMarker, offset);
+    offset += samsungMarker.length;
     output.set(mp4Bytes, offset);
 
     return new Blob([output], { type: 'image/jpeg' });
@@ -1455,7 +1529,6 @@
         metaText: `Video MyJepret FHD (${ext.toUpperCase()}) • ${(blob.size / (1024 * 1024)).toFixed(2)} MB`
       };
 
-      // Simpan langsung ke galeri lokal tanpa membuka modal pratinjau
       await saveMediaToLocalGallery(record);
     };
 
@@ -1542,40 +1615,35 @@
       // Simpan foto ke galeri lokal seketika
       await saveMediaToLocalGallery(record);
 
-      // Kemas Live Photo (Motion Photo .JPG) dan perbarui rekaman di galeri lokal
+      // Kemas Live Photo (Motion Photo .JPG) dengan Dual Encoder (WebCodecs + MediaRecorder Fallback)
       const combinedBitmaps = [...state.preBuffer, ...state.postFrames];
-      if (state.liveEnabled && combinedBitmaps.length >= 12) {
-        try {
-          const mp4Bytes = await encodeBitmapsToMp4(
-            combinedBitmaps,
-            size.width,
-            size.height,
-            state.liveFps,
-            isPortrait
-          );
+      if (state.liveEnabled && combinedBitmaps.length >= 8) {
+        const mp4Bytes = await encodeBitmapsToMp4(
+          combinedBitmaps,
+          size.width,
+          size.height,
+          state.liveFps,
+          isPortrait
+        );
 
-          if (mp4Bytes) {
-            const keyIndex = Math.min(combinedBitmaps.length - 1, state.preBuffer.length + peakResult.bestPostIdx);
-            const presentationTimestampUs = Math.round((keyIndex * 1_000_000) / state.liveFps);
-            const durationSec = (combinedBitmaps.length / state.liveFps).toFixed(1);
+        if (mp4Bytes && mp4Bytes.byteLength > 1024) {
+          const keyIndex = Math.min(combinedBitmaps.length - 1, state.preBuffer.length + peakResult.bestPostIdx);
+          const presentationTimestampUs = Math.round((keyIndex * 1_000_000) / state.liveFps);
+          const durationSec = (combinedBitmaps.length / state.liveFps).toFixed(1);
 
-            finalBlob = buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, presentationTimestampUs);
-            const mp4Blob = new Blob([mp4Bytes], { type: 'video/mp4' });
-            metaText = `Live Photo (.JPG) • ${durationSec}s • ${size.width}×${size.height} • ${(finalBlob.size / 1024).toFixed(1)} KB`;
+          finalBlob = buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, presentationTimestampUs);
+          const mp4Blob = new Blob([mp4Bytes], { type: 'video/mp4' });
+          metaText = `Live Photo (.JPG) • ${durationSec}s • ${size.width}×${size.height} • ${(finalBlob.size / 1024).toFixed(1)} KB`;
 
-            record.blob = finalBlob;
-            record.mp4Blob = mp4Blob;
-            record.isMotion = true;
-            record.badgeText = 'LIVE';
-            record.metaText = metaText;
+          record.blob = finalBlob;
+          record.mp4Blob = mp4Blob;
+          record.isMotion = true;
+          record.badgeText = 'LIVE';
+          record.metaText = metaText;
 
-            await saveMediaToLocalGallery(record);
-          }
-        } catch (encErr) {
-          console.warn('Live Photo encoder dilewati:', encErr);
+          await saveMediaToLocalGallery(record);
         }
       }
-      // Tidak memanggil openSingleItemPreview(record) agar kamera langsung siap jepret lagi
     } finally {
       state.isCollectingPost = false;
       clearAllLiveBuffers();
@@ -1616,6 +1684,11 @@
   async function openSingleItemPreview(item) {
     if (!item) return;
     await hydrateItemBlobsFromDbIfNeeded(item);
+
+    // Ekstrak ulang MP4 dari file JPG jika item adalah Live Photo tetapi mp4Blob belum terisi
+    if (item.isMotion && !item.mp4Blob && item.blob) {
+      item.mp4Blob = await extractMp4BlobFromMotionJpg(item.blob);
+    }
 
     state.activeItem = item;
     releaseActiveVideoUrl();
@@ -1898,7 +1971,6 @@
       startCamera({ targetZoom: 1.0 });
     });
 
-    // Buka Galeri Lokal dari Thumbnail Pojok Kiri Bawah
     dom.btnLastPhoto.addEventListener('click', () => {
       dom.previewModal.classList.remove('hidden');
       switchPreviewTab('gallery');
