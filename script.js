@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Dual Storage Gallery (Live Locked)
+   MyJepret — Mesin Kamera iPhone UI + Dual Storage Gallery (Auto-Save)
    ========================================================================== */
 
 (() => {
@@ -114,7 +114,7 @@
     videoTimerInterval: null,
     videoSeconds: 0,
 
-    // Live Photo ~3.0 Detik (72 frame @ 24fps - LOCKED)
+    // Live Photo ~3.0 Detik (72 frame @ 24fps)
     liveRaf: null,
     lastSampleTs: 0,
     preBuffer: [],
@@ -169,7 +169,30 @@
     }
   }
 
-  function openGalleryDbWithTimeout(timeoutMs = 1200) {
+  // Ekstraktor otomatis jika file JPG menyimpan MP4 Motion Photo di bagian akhir
+  async function extractMp4BlobFromMotionJpg(jpgBlob) {
+    if (!jpgBlob) return null;
+    try {
+      const buf = await jpgBlob.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      for (let i = 4; i < bytes.length - 8; i++) {
+        if (
+          bytes[i] === 0x66 &&
+          bytes[i + 1] === 0x74 &&
+          bytes[i + 2] === 0x79 &&
+          bytes[i + 3] === 0x70
+        ) {
+          const mp4Start = i - 4;
+          if (mp4Start > 100) {
+            return new Blob([bytes.subarray(mp4Start)], { type: 'video/mp4' });
+          }
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  function openGalleryDbWithTimeout(timeoutMs = 1500) {
     return Promise.race([
       new Promise((resolve, reject) => {
         if (!window.indexedDB) {
@@ -219,17 +242,16 @@
     }
     record.fileSize = record.blob ? record.blob.size : 0;
 
-    // 1. Masukkan langsung ke state & UI secara sinkron
     const existingIdx = state.galleryItems.findIndex((it) => it.id === record.id);
     if (existingIdx >= 0) {
       state.galleryItems[existingIdx] = record;
     } else {
       state.galleryItems.unshift(record);
     }
+    state.activeItem = state.galleryItems[0];
     refreshGalleryCountersAndThumb();
     persistMetadataToLocalStorage();
 
-    // 2. Simpan file utuh (Motion Photo / Video MP4) ke IndexedDB
     try {
       const fileBuffer = record.blob ? await record.blob.arrayBuffer() : null;
       const mp4Buffer = record.mp4Blob ? await record.mp4Blob.arrayBuffer() : null;
@@ -252,7 +274,6 @@
   }
 
   async function loadAllMediaFromLocalGallery() {
-    // 1. Muat langsung secara sinkron dari localStorage (dijamin instan & anti-gagal)
     let baseList = [];
     try {
       const rawJson = localStorage.getItem(LS_GALLERY_KEY);
@@ -283,7 +304,6 @@
     }
     refreshGalleryCountersAndThumb();
 
-    // 2. Perkaya item dengan Blob resolusi penuh & video Motion Photo dari IndexedDB jika tersedia
     try {
       const db = await openGalleryDbWithTimeout();
       const blobRows = await new Promise((resolve, reject) => {
@@ -303,12 +323,41 @@
         }
         if (row.mp4Buffer) {
           item.mp4Blob = new Blob([row.mp4Buffer], { type: row.mp4MimeType || 'video/mp4' });
+        } else if (item.isMotion && item.blob) {
+          item.mp4Blob = await extractMp4BlobFromMotionJpg(item.blob);
         }
         if (row.fullStillDataUrl) {
           item.thumbDataUrl = row.fullStillDataUrl;
         }
       }
       refreshGalleryCountersAndThumb();
+    } catch {}
+  }
+
+  async function hydrateItemBlobsFromDbIfNeeded(item) {
+    if (!item || (item.mp4Blob && item.blob && item.blob.size > 100000)) return;
+    try {
+      const db = await openGalleryDbWithTimeout();
+      const row = await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(item.id);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+      if (row) {
+        if (row.fileBuffer) {
+          item.blob = new Blob([row.fileBuffer], { type: row.mimeType || 'image/jpeg' });
+          item.fileSize = item.blob.size;
+        }
+        if (row.mp4Buffer) {
+          item.mp4Blob = new Blob([row.mp4Buffer], { type: row.mp4MimeType || 'video/mp4' });
+        } else if (item.isMotion && item.blob) {
+          item.mp4Blob = await extractMp4BlobFromMotionJpg(item.blob);
+        }
+        if (row.fullStillDataUrl) {
+          item.thumbDataUrl = row.fullStillDataUrl;
+        }
+      }
     } catch {}
   }
 
@@ -692,7 +741,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Circular ImageBitmap Sampler (LOCKED — Jangan Diubah)
+  // 4. Circular ImageBitmap Sampler (~3.0 Detik @ 24fps)
   // --------------------------------------------------------------------------
   function closeBitmaps(list) {
     for (const bmp of list) {
@@ -1055,7 +1104,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Ritme Flash & Peak Frame Extraction (LOCKED — Jangan Diubah)
+  // 6. Ritme Flash & Peak Frame Extraction
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -1158,7 +1207,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Pengemas Android Motion Photo (.JPG) (LOCKED — Jangan Diubah)
+  // 7. Pengemas Android Motion Photo (.JPG) dengan Fallback Encoder
   // --------------------------------------------------------------------------
   function dataUrlToUint8Array(dataUrl) {
     const base64 = dataUrl.split(',')[1];
@@ -1179,19 +1228,49 @@
       fastStart: 'in-memory'
     });
 
+    let hadEncoderError = false;
     const encoder = new VideoEncoder({
       output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-      error: () => {}
+      error: () => {
+        hadEncoderError = true;
+      }
     });
 
-    encoder.configure({
-      codec: 'avc1.42E01F',
-      width,
-      height,
-      bitrate: 4_800_000,
-      framerate: fps,
-      hardwareAcceleration: 'prefer-hardware'
-    });
+    const configCandidates = [
+      {
+        codec: 'avc1.42E01F',
+        width,
+        height,
+        bitrate: 4_500_000,
+        framerate: fps,
+        hardwareAcceleration: 'prefer-hardware'
+      },
+      {
+        codec: 'avc1.42001E',
+        width,
+        height,
+        bitrate: 3_500_000,
+        framerate: fps
+      }
+    ];
+
+    let configured = false;
+    for (const cfg of configCandidates) {
+      try {
+        if (typeof VideoEncoder.isConfigSupported === 'function') {
+          const check = await VideoEncoder.isConfigSupported(cfg);
+          if (!check.supported) continue;
+        }
+        encoder.configure(cfg);
+        configured = true;
+        break;
+      } catch {}
+    }
+
+    if (!configured) {
+      try { encoder.close(); } catch {}
+      return null;
+    }
 
     const workCanvas = document.createElement('canvas');
     workCanvas.width = width;
@@ -1200,6 +1279,7 @@
     const frameDurationUs = Math.round(1_000_000 / fps);
 
     for (let i = 0; i < bitmaps.length; i++) {
+      if (hadEncoderError) break;
       const bmp = bitmaps[i];
       if (!bmp || !bmp.width || !bmp.height) continue;
 
@@ -1210,6 +1290,11 @@
       });
       encoder.encode(vf, { keyFrame: i === 0 || i % 24 === 0 });
       vf.close();
+    }
+
+    if (hadEncoderError) {
+      try { encoder.close(); } catch {}
+      return null;
     }
 
     await encoder.flush();
@@ -1287,7 +1372,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 8. Perekaman VIDEO & Pengambilan FOTO / POTRET + Simpan ke Galeri Lokal
+  // 8. Perekaman VIDEO & Pengambilan FOTO / POTRET (Langsung Simpan Tanpa Modal)
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -1370,8 +1455,8 @@
         metaText: `Video MyJepret FHD (${ext.toUpperCase()}) • ${(blob.size / (1024 * 1024)).toFixed(2)} MB`
       };
 
+      // Simpan langsung ke galeri lokal tanpa membuka modal pratinjau
       await saveMediaToLocalGallery(record);
-      openSingleItemPreview(record);
     };
 
     state.isRecordingVideo = true;
@@ -1438,8 +1523,6 @@
       const recordId = `img_${Date.now()}`;
 
       let finalBlob = new Blob([stillJpegBytes], { type: 'image/jpeg' });
-      let mp4Blob = null;
-      let isMotion = false;
       let metaText = `${state.cameraMode === 'portrait' ? 'Mode Potret' : 'Foto'} (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
 
       const record = {
@@ -1456,12 +1539,12 @@
         metaText
       };
 
-      // Simpan foto ke galeri lokal SEGERA sebelum encoding Live Photo
+      // Simpan foto ke galeri lokal seketika
       await saveMediaToLocalGallery(record);
 
-      // Kemas Live Photo (Motion Photo .JPG) secara aman agar kegagalan encoder tidak membatalkan simpan foto
+      // Kemas Live Photo (Motion Photo .JPG) dan perbarui rekaman di galeri lokal
       const combinedBitmaps = [...state.preBuffer, ...state.postFrames];
-      if (state.liveEnabled && combinedBitmaps.length >= 16) {
+      if (state.liveEnabled && combinedBitmaps.length >= 12) {
         try {
           const mp4Bytes = await encodeBitmapsToMp4(
             combinedBitmaps,
@@ -1477,8 +1560,7 @@
             const durationSec = (combinedBitmaps.length / state.liveFps).toFixed(1);
 
             finalBlob = buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, presentationTimestampUs);
-            mp4Blob = new Blob([mp4Bytes], { type: 'video/mp4' });
-            isMotion = true;
+            const mp4Blob = new Blob([mp4Bytes], { type: 'video/mp4' });
             metaText = `Live Photo (.JPG) • ${durationSec}s • ${size.width}×${size.height} • ${(finalBlob.size / 1024).toFixed(1)} KB`;
 
             record.blob = finalBlob;
@@ -1490,11 +1572,10 @@
             await saveMediaToLocalGallery(record);
           }
         } catch (encErr) {
-          console.warn('Live Photo encoder dilewati, foto tetap tersimpan:', encErr);
+          console.warn('Live Photo encoder dilewati:', encErr);
         }
       }
-
-      openSingleItemPreview(record);
+      // Tidak memanggil openSingleItemPreview(record) agar kamera langsung siap jepret lagi
     } finally {
       state.isCollectingPost = false;
       clearAllLiveBuffers();
@@ -1505,7 +1586,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 9. Pratinjau & Antarmuka Galeri Lokal (Lihat, Unduh, Hapus)
+  // 9. Pratinjau & Antarmuka Galeri Lokal (Lihat, Putar Live, Unduh, Hapus)
   // --------------------------------------------------------------------------
   function releaseActiveVideoUrl() {
     if (state.activeVideoObjectUrl) {
@@ -1532,8 +1613,10 @@
     }
   }
 
-  function openSingleItemPreview(item) {
+  async function openSingleItemPreview(item) {
     if (!item) return;
+    await hydrateItemBlobsFromDbIfNeeded(item);
+
     state.activeItem = item;
     releaseActiveVideoUrl();
 
@@ -1634,8 +1717,9 @@
     };
   }
 
-  function downloadActiveMedia() {
+  async function downloadActiveMedia() {
     if (!state.activeItem) return;
+    await hydrateItemBlobsFromDbIfNeeded(state.activeItem);
     const blobToSave = state.activeItem.blob || (state.activeItem.thumbDataUrl ? dataUrlToBlob(state.activeItem.thumbDataUrl) : null);
     if (!blobToSave) return;
 
