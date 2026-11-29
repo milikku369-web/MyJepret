@@ -13,7 +13,7 @@
 <body>
   <div id="retinaFlashOverlay" class="retina-flash-overlay" aria-hidden="true"></div>
 
-  <div id="cameraShell" class="ios-camera-shell" data-ratio="3:4" data-camera-mode="photo">
+  <div id="cameraShell" class="ios-camera-shell" data-ratio="3:4" data-camera-mode="photo" data-recording="false">
     <!-- Top Bar Bulat Minimalis (Timer Presisi Tengah • Kanan: Rasio/FPS • Live • Pengaturan) -->
     <header class="ios-top-bar">
       <button id="btnFlash" class="ios-circle-btn" type="button" data-mode="off" aria-label="Mode Flash">
@@ -122,6 +122,7 @@
         <button id="btnLens20" class="lens-dot-btn" type="button" data-zoom="2.0">2</button>
       </div>
 
+      <!-- Carousel Mode Geser Kiri-Kanan (Mode Aktif Selalu di Tengah) -->
       <div id="modeCarousel" class="ios-mode-carousel" role="tablist" aria-label="Mode Kamera">
         <div id="modeTrack" class="ios-mode-track" data-active-index="1">
           <button type="button" class="ios-mode-item" data-mode="portrait">POTRET</button>
@@ -254,6 +255,7 @@
   </section>
 
   <canvas id="bufferCanvas" class="hidden" aria-hidden="true"></canvas>
+  <canvas id="videoRecordCanvas" class="hidden" aria-hidden="true"></canvas>
   <script src="script.js"></script>
 </body>
 </html>
