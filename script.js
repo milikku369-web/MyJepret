@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smooth 24fps Live Photo (.JPG)
+   MyJepret — Mesin Kamera iPhone UI + HD Sharp 24fps Live Photo (.JPG)
    ========================================================================== */
 
 (() => {
@@ -114,7 +114,7 @@
     videoTimerInterval: null,
     videoSeconds: 0,
 
-    // Live Photo mulus 24fps (~2.5 - 3.0 detik, 60 frame ringan tanpa GC stutter)
+    // Live Photo HD 24fps (~2.5 detik, 60 frame HD)
     liveRaf: null,
     lastSampleTs: 0,
     preBuffer: [],
@@ -124,6 +124,7 @@
     liveFps: 24,
     mainFlashStartIdx: 8,
     mainFlashEndIdx: 20,
+    peakStillDataUrl: null,
 
     // State Galeri Lokal
     galleryItems: [],
@@ -156,14 +157,16 @@
 
   function createCompactThumbnailFromCanvas(sourceCanvas) {
     try {
-      const maxW = 420;
+      const maxW = 480;
       const scale = Math.min(1, maxW / (sourceCanvas.width || maxW));
       const c = document.createElement('canvas');
       c.width = Math.max(1, Math.round(sourceCanvas.width * scale));
       c.height = Math.max(1, Math.round(sourceCanvas.height * scale));
       const ctx = c.getContext('2d', { alpha: false });
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(sourceCanvas, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', 0.78);
+      return c.toDataURL('image/jpeg', 0.85);
     } catch {
       return '';
     }
@@ -632,13 +635,20 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Tajam & Ringan (Kelipatan 16 untuk Hardware AVC Encoder)
+  // 2. Dimensi Tajam Full HD (Kelipatan 16 untuk Hardware AVC Encoder)
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio) {
     if (state.cameraMode === 'video') return { width: 1088, height: 1920 };
     if (ratio === '1:1') return { width: 1088, height: 1088 };
     if (ratio === '9:16') return { width: 864, height: 1536 };
     return { width: 1088, height: 1440 };
+  }
+
+  function getLiveClipDimensions() {
+    // Resolusi HD tinggi (kelipatan 16) agar video Live Photo tajam & tidak pecah
+    if (state.aspectRatio === '1:1') return { width: 960, height: 960 };
+    if (state.aspectRatio === '9:16') return { width: 768, height: 1360 };
+    return { width: 960, height: 1280 };
   }
 
   function scoreCanvasBrightnessFast(canvasElem) {
@@ -653,7 +663,7 @@
     return sum / 64;
   }
 
-  function drawCroppedSource(sourceElem, srcW, srcH, targetCanvas, targetCtx, applyPortraitVignette = false, fastSample = false) {
+  function drawCroppedSource(sourceElem, srcW, srcH, targetCanvas, targetCtx, applyPortraitVignette = false) {
     if (!sourceElem || !srcW || !srcH) return false;
 
     const tw = targetCanvas.width;
@@ -681,8 +691,8 @@
     }
 
     targetCtx.save();
-    targetCtx.imageSmoothingEnabled = !fastSample;
-    if (!fastSample) targetCtx.imageSmoothingQuality = 'medium';
+    targetCtx.imageSmoothingEnabled = true;
+    targetCtx.imageSmoothingQuality = 'high';
     if (state.facingMode === 'user') {
       targetCtx.translate(tw, 0);
       targetCtx.scale(-1, 1);
@@ -707,7 +717,7 @@
   function drawCroppedVideoFrame(targetCanvas, targetCtx, applyPortraitVignette = false) {
     const vid = dom.viewfinder;
     if (!vid || vid.readyState < 2 || !vid.videoWidth || !vid.videoHeight) return false;
-    return drawCroppedSource(vid, vid.videoWidth, vid.videoHeight, targetCanvas, targetCtx, applyPortraitVignette, false);
+    return drawCroppedSource(vid, vid.videoWidth, vid.videoHeight, targetCanvas, targetCtx, applyPortraitVignette);
   }
 
   // --------------------------------------------------------------------------
@@ -740,17 +750,11 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Smooth 24fps Canvas Frame Sampler (Zero-Stutter di Android)
+  // 4. HD Smooth 24fps Canvas Frame Sampler
   // --------------------------------------------------------------------------
   function clearAllLiveBuffers() {
     state.preBuffer.length = 0;
     state.postFrames.length = 0;
-  }
-
-  function getLiveClipDimensions() {
-    if (state.aspectRatio === '1:1') return { width: 576, height: 576 };
-    if (state.aspectRatio === '9:16') return { width: 480, height: 848 };
-    return { width: 544, height: 720 };
   }
 
   function captureSynchronousFrameCanvas() {
@@ -764,7 +768,7 @@
     const fCtx = frameCanvas.getContext('2d', { alpha: false });
     const isPortrait = state.cameraMode === 'portrait';
 
-    const ok = drawCroppedSource(vid, vid.videoWidth, vid.videoHeight, frameCanvas, fCtx, isPortrait, true);
+    const ok = drawCroppedSource(vid, vid.videoWidth, vid.videoHeight, frameCanvas, fCtx, isPortrait);
     return ok ? frameCanvas : null;
   }
 
@@ -1096,7 +1100,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Ritme Flash & Peak Frame Extraction
+  // 6. Ritme Flash & Full-Resolution Still Capture
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -1109,12 +1113,20 @@
     } catch {}
   }
 
-  async function runFlashTimeline(postDurationTargetMs, canUseFlash) {
+  function snapFullResStillToBuffer(isPortrait) {
+    if (drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) {
+      state.peakStillDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.96);
+    }
+  }
+
+  async function runFlashTimeline(postDurationTargetMs, canUseFlash, isPortrait) {
     const seqStart = performance.now();
+    state.peakStillDataUrl = null;
 
     if (!canUseFlash) {
       state.mainFlashStartIdx = 0;
       state.mainFlashEndIdx = 2;
+      snapFullResStillToBuffer(isPortrait);
       if (state.liveEnabled) {
         const remaining = Math.max(450, postDurationTargetMs - (performance.now() - seqStart));
         await sleep(remaining);
@@ -1127,7 +1139,9 @@
     if (state.flashMode === 'on') {
       state.mainFlashStartIdx = Math.max(0, state.postFrames.length);
       await setTorch(true);
-      await sleep(360);
+      await sleep(240);
+      snapFullResStillToBuffer(isPortrait);
+      await sleep(140);
       state.mainFlashEndIdx = Math.max(state.mainFlashStartIdx + 1, state.postFrames.length);
       await setTorch(false);
 
@@ -1138,7 +1152,7 @@
       return;
     }
 
-    // Mode KEDIP: pre-flash singkat lalu main flash
+    // Mode KEDIP: pre-flash singkat lalu main flash dengan jepretan penuh sensor
     await setTorch(true);
     await sleep(160);
     await setTorch(false);
@@ -1147,7 +1161,9 @@
 
     state.mainFlashStartIdx = Math.max(0, state.postFrames.length);
     await setTorch(true);
-    await sleep(380);
+    await sleep(260);
+    snapFullResStillToBuffer(isPortrait);
+    await sleep(140);
     state.mainFlashEndIdx = Math.max(state.mainFlashStartIdx + 1, state.postFrames.length + 1);
     await setTorch(false);
 
@@ -1161,44 +1177,36 @@
 
   function extractBestFlashStillFromPostFrames(isPortrait) {
     const frames = state.postFrames;
-    if (!frames || frames.length === 0) {
-      if (!drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) return null;
-      return {
-        dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.95),
-        bestPostIdx: 0
-      };
-    }
-
-    const start = Math.max(0, Math.min(frames.length - 1, state.mainFlashStartIdx));
-    const end = Math.max(start, Math.min(frames.length - 1, state.mainFlashEndIdx));
-
-    let bestIdx = end;
+    let bestIdx = 0;
     let bestScore = -1;
 
-    for (let i = start; i <= end; i++) {
-      const score = scoreCanvasBrightnessFast(frames[i]);
-      if (score > bestScore) {
-        bestScore = score;
-        bestIdx = i;
+    if (frames && frames.length > 0) {
+      const start = Math.max(0, Math.min(frames.length - 1, state.mainFlashStartIdx));
+      const end = Math.max(start, Math.min(frames.length - 1, state.mainFlashEndIdx));
+      bestIdx = end;
+      for (let i = start; i <= end; i++) {
+        const score = scoreCanvasBrightnessFast(frames[i]);
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
       }
     }
 
-    // Jika flash tidak menyala, ambil jepretan tajam langsung dari sensor kamera utama
-    if (state.flashMode === 'off' || dom.btnFlash.disabled) {
-      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait);
-    } else {
-      const chosenCanvas = frames[bestIdx];
-      bufferCtx.drawImage(chosenCanvas, 0, 0, dom.bufferCanvas.width, dom.bufferCanvas.height);
+    if (!state.peakStillDataUrl) {
+      snapFullResStillToBuffer(isPortrait);
     }
 
+    if (!state.peakStillDataUrl) return null;
+
     return {
-      dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.95),
+      dataUrl: state.peakStillDataUrl,
       bestPostIdx: bestIdx
     };
   }
 
   // --------------------------------------------------------------------------
-  // 7. Dual-Engine MP4 Encoder (WebCodecs + Canvas MediaRecorder Fallback)
+  // 7. Dual-Engine HD MP4 Encoder (WebCodecs 8Mbps + MediaRecorder Fallback)
   //    & Pengemas Motion Photo Samsung/Google (.JPG)
   // --------------------------------------------------------------------------
   function dataUrlToUint8Array(dataUrl) {
@@ -1233,8 +1241,8 @@
       });
 
       const configs = [
-        { codec: 'avc1.42001E', width, height, bitrate: 3_000_000, framerate: fps },
-        { codec: 'avc1.42E01F', width, height, bitrate: 3_200_000, framerate: fps }
+        { codec: 'avc1.42E01F', width, height, bitrate: 8_000_000, framerate: fps },
+        { codec: 'avc1.42001E', width, height, bitrate: 7_500_000, framerate: fps }
       ];
 
       let configured = false;
@@ -1317,7 +1325,7 @@
         const videoTrack = stream.getVideoTracks()[0];
         const recorder = new MediaRecorder(stream, {
           mimeType: mime,
-          videoBitsPerSecond: 3_000_000
+          videoBitsPerSecond: 8_000_000
         });
         const chunks = [];
 
@@ -1496,7 +1504,7 @@
       dom.bufferCanvas.width = vidSize.width;
       dom.bufferCanvas.height = vidSize.height;
       drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, false);
-      const thumbDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.9);
+      const thumbDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.92);
       const compactThumbUrl = createCompactThumbnailFromCanvas(dom.bufferCanvas) || thumbDataUrl;
 
       const fileName = `MyJepret_VID_${getStamp()}.${ext}`;
@@ -1567,7 +1575,7 @@
     state.isCollectingPost = state.liveEnabled || canUseFlash;
 
     try {
-      await runFlashTimeline(postDurationTargetMs, canUseFlash);
+      await runFlashTimeline(postDurationTargetMs, canUseFlash, isPortrait);
       state.isCollectingPost = false;
 
       const peakResult = extractBestFlashStillFromPostFrames(isPortrait);
@@ -1586,7 +1594,6 @@
       let badgeText = state.cameraMode === 'portrait' ? 'PT' : 'JPG';
       let metaText = `${state.cameraMode === 'portrait' ? 'Mode Potret' : 'Foto'} (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
 
-      // Perbarui thumbnail viewfinder seketika tanpa menunggu I/O IndexedDB
       dom.galleryPlaceholderIcon.classList.add('hidden');
       dom.lastThumbImg.src = stillDataUrl;
       dom.lastThumbImg.classList.remove('hidden');
@@ -1604,7 +1611,7 @@
           mp4Blob = new Blob([mp4Bytes], { type: 'video/mp4' });
           isMotion = true;
           badgeText = 'LIVE';
-          metaText = `Live Photo (.JPG) • ${durationSec}s • ${size.width}×${size.height} • ${(finalBlob.size / 1024).toFixed(1)} KB`;
+          metaText = `Live Photo HD (.JPG) • ${durationSec}s • ${size.width}×${size.height} • ${(finalBlob.size / 1024).toFixed(1)} KB`;
         }
       }
 
