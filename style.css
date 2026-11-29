@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — iPhone Camera Style UI + Smooth Lens Morph, Zoom Dial & Smart Flash
+   MyJepret — iPhone Camera Style UI + 60FPS Video & Gyro Stabilizer Styling
    ========================================================================== */
 
 :root {
@@ -71,8 +71,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   height: 48px;
-  padding: 0 16px;
+  padding: 0 12px;
   z-index: 20;
 }
 
@@ -80,13 +81,14 @@ body {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   background: transparent;
   border: none;
   color: rgba(255, 255, 255, 0.72);
-  padding: 6px 8px;
+  padding: 6px;
   border-radius: 999px;
   cursor: pointer;
+  flex-shrink: 0;
   transition: color 0.16s ease, opacity 0.18s ease, transform 0.12s ease;
 }
 
@@ -105,9 +107,9 @@ body {
 }
 
 .ios-tiny-tag {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.4px;
 }
 
 .ios-pill-chip {
@@ -115,16 +117,23 @@ body {
   color: #fff;
   border: none;
   border-radius: 999px;
-  padding: 5px 12px;
-  font-size: 12px;
-  font-weight: 600;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 700;
   letter-spacing: 0.3px;
+  white-space: nowrap;
   cursor: pointer;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
 }
 
-.ios-pill-chip.gold {
+.ios-pill-chip:active {
+  transform: scale(0.93);
+}
+
+.ios-pill-chip.gold,
+.ios-pill-chip.active {
   background: rgba(255, 214, 10, 0.22);
   color: var(--ios-yellow);
 }
@@ -133,13 +142,14 @@ body {
 .ios-timer-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   background: rgba(28, 28, 30, 0.85);
-  padding: 4px 12px;
+  padding: 4px 10px;
   border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .ios-timer-pill.recording {
@@ -148,8 +158,8 @@ body {
 }
 
 .ios-timer-pill .rec-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--ios-red);
 }
