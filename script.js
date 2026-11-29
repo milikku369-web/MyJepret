@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Animated Smooth Zoom (Rear & Selfie)
+   MyJepret — Mesin Kamera iPhone UI + Smart Flash State (Opsi 1)
    ========================================================================== */
 
 (() => {
@@ -443,6 +443,22 @@
     return currentId === targetDeviceId;
   }
 
+  function updateFlashButtonAvailability() {
+    const isUltrawideActive = state.facingMode === 'environment' && state.currentZoom < 0.98;
+    const flashUnavailable = isUltrawideActive || (state.facingMode === 'environment' && !state.supportsTorch);
+
+    dom.btnFlash.classList.toggle('disabled-lens', flashUnavailable);
+    dom.btnFlash.disabled = flashUnavailable;
+
+    if (flashUnavailable) {
+      dom.btnFlash.classList.remove('active');
+      dom.flashLabel.textContent = 'N/A';
+    } else {
+      dom.flashLabel.textContent = state.flashMode.toUpperCase();
+      dom.btnFlash.classList.toggle('active', state.flashMode !== 'off');
+    }
+  }
+
   async function startCamera({ deviceId = null, targetZoom = 1.0 } = {}) {
     state.currentZoom = targetZoom;
     dom.cameraFallback.classList.add('hidden');
@@ -519,11 +535,11 @@
       }
     }
 
-    // Sesuaikan rentang slider zoom (selfie mulai 1.0x, belakang mulai 0.6x)
     dom.zoomRangeInput.min = state.facingMode === 'user' ? '1.0' : '0.6';
 
     await applySmoothZoom(state.currentZoom);
     updateZoomUI(state.currentZoom);
+    updateFlashButtonAvailability();
 
     state.ringBuffer = [];
     startRingBuffer();
@@ -541,6 +557,7 @@
       state.currentZoom = targetZoom;
       applySmoothZoom(targetZoom);
       updateZoomUI(targetZoom);
+      updateFlashButtonAvailability();
       return;
     }
 
@@ -570,6 +587,7 @@
         state.zoomAnimRaf = null;
         applySmoothZoom(targetZoom);
         updateZoomUI(targetZoom);
+        updateFlashButtonAvailability();
       }
     };
 
@@ -578,13 +596,11 @@
 
   async function setZoomLevel(newZoom, { animated = true, showSlider = false } = {}) {
     if (state.isSwitchingLens) return;
-    // Kamera selfie tidak memiliki ultrawide, jadi batas minimalnya 1.0x
     const minZoom = state.facingMode === 'user' ? 1.0 : 0.6;
     const clampedZoom = Math.max(minZoom, Math.min(5.0, Math.round(newZoom * 10) / 10));
 
     if (showSlider) revealZoomSliderTemporarily();
 
-    // Perpindahan sensor fisik belakang: Ultrawide (< 1.0x) <-> Utama (>= 1.0x)
     if (state.facingMode === 'environment' && state.ultrawideDeviceId && state.mainRearDeviceId) {
       const needsUltrawide = clampedZoom < 1.0;
       const targetSensorId = needsUltrawide ? state.ultrawideDeviceId : state.mainRearDeviceId;
@@ -616,6 +632,7 @@
       state.currentZoom = clampedZoom;
       await applySmoothZoom(clampedZoom);
       updateZoomUI(clampedZoom);
+      updateFlashButtonAvailability();
     }
   }
 
@@ -649,7 +666,6 @@
     const isSelfie = state.facingMode === 'user';
     const formatted = `${z.toFixed(1)}x`;
 
-    // Sembunyikan tombol 0.6 saat menggunakan kamera selfie
     dom.btnLens06.classList.toggle('hidden', isSelfie);
 
     dom.lensStatusBadge.textContent = isSelfie && Math.abs(z - 1.0) < 0.05 ? 'DEPAN' : formatted;
@@ -1190,13 +1206,11 @@
     dom.iosLensDock.addEventListener('pointerup', () => clearTimeout(dockHoldTimer));
     dom.iosLensDock.addEventListener('pointerleave', () => clearTimeout(dockHoldTimer));
 
-    // Tombol 0.6x hanya aktif pada kamera belakang
     dom.btnLens06.addEventListener('click', () => {
       if (state.facingMode !== 'environment') return;
       setZoomLevel(0.6, { animated: true, showSlider: false });
     });
 
-    // Tombol 1x dan 2x aktif baik di kamera belakang maupun kamera selfie
     dom.btnLens10.addEventListener('click', () => {
       setZoomLevel(1.0, { animated: true, showSlider: false });
     });
@@ -1206,6 +1220,7 @@
     });
 
     dom.btnFlash.addEventListener('click', () => {
+      if (dom.btnFlash.disabled) return;
       const order = ['kedip', 'on', 'off'];
       const next = order[(order.indexOf(state.flashMode) + 1) % order.length];
       state.flashMode = next;
