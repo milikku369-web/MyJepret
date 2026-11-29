@@ -1,0 +1,516 @@
+/* ==========================================================================
+   MyJepret — Stylesheet Antarmuka Kamera Live Photo (Motion Photo .JPG)
+   ========================================================================== */
+
+:root {
+  --bg-oled: #000000;
+  --surface-glass: rgba(24, 24, 27, 0.72);
+  --surface-pill: rgba(255, 255, 255, 0.12);
+  --border-subtle: rgba(255, 255, 255, 0.14);
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --accent-gold: #facc15;
+  --accent-gold-bg: rgba(250, 204, 21, 0.18);
+  --accent-gold-border: rgba(250, 204, 21, 0.55);
+  --radius-stage: 26px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  background-color: var(--bg-oled);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   Retina Flash Overlay (Untuk Kamera Depan / Fallback Layar)
+   -------------------------------------------------------------------------- */
+.retina-flash {
+  position: fixed;
+  inset: 0;
+  background: #fff9eb;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 9999;
+  transition: opacity 0.08s ease;
+}
+
+.retina-flash.active {
+  opacity: 0.96;
+}
+
+/* --------------------------------------------------------------------------
+   Kerangka Utama Aplikasi Kamera
+   -------------------------------------------------------------------------- */
+.camera-shell {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 100%;
+  height: 100dvh;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top, 10px) + 6px) 14px calc(env(safe-area-inset-bottom, 14px) + 10px);
+  background: var(--bg-oled);
+}
+
+/* --------------------------------------------------------------------------
+   Top Bar Kontrol (Flash, Live Toggle, Rasio Aspek)
+   -------------------------------------------------------------------------- */
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 4px 10px;
+  z-index: 20;
+}
+
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--surface-pill);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
+}
+
+.pill-btn:active {
+  transform: scale(0.95);
+}
+
+.pill-btn.active {
+  background: var(--accent-gold-bg);
+  color: var(--accent-gold);
+  border-color: var(--accent-gold-border);
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+
+/* --------------------------------------------------------------------------
+   Area Viewfinder Kamera
+   -------------------------------------------------------------------------- */
+.viewfinder-stage {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  max-height: 70dvh;
+  margin: auto 0;
+  border-radius: var(--radius-stage);
+  overflow: hidden;
+  background: #09090b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.viewfinder-stage[data-ratio="1:1"] {
+  aspect-ratio: 1 / 1;
+  flex: initial;
+}
+
+.viewfinder-stage[data-ratio="3:4"] {
+  aspect-ratio: 3 / 4;
+  flex: initial;
+}
+
+.viewfinder-stage[data-ratio="9:16"] {
+  aspect-ratio: 9 / 16;
+  flex: 1;
+}
+
+#viewfinder {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 1;
+  transition: transform 0.22s ease;
+}
+
+#viewfinder.mirrored {
+  transform: scaleX(-1);
+}
+
+/* Garis Bantu Komposisi Rule of Thirds */
+.grid-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.11) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.11) 1px, transparent 1px);
+  background-size: 33.333% 33.333%;
+  z-index: 4;
+}
+
+/* Cincin Fokus Ketuk */
+.focus-ring {
+  position: absolute;
+  width: 68px;
+  height: 68px;
+  border: 1.8px solid var(--accent-gold);
+  border-radius: 50%;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.45);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(1.25);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  z-index: 12;
+}
+
+.focus-ring.show {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+/* Badge Status Lensa & Buffer Live */
+.status-badges {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.badge-chip {
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #e4e4e7;
+}
+
+.badge-chip.live-rec {
+  color: var(--accent-gold);
+}
+
+/* Fallback Layar Izin Kamera */
+.camera-fallback {
+  position: absolute;
+  inset: 0;
+  background: rgba(9, 9, 11, 0.94);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  z-index: 30;
+}
+
+.camera-fallback p {
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* --------------------------------------------------------------------------
+   Kontrol Bawah (Pilihan Lensa & Shutter Row)
+   -------------------------------------------------------------------------- */
+.bottom-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding-top: 10px;
+  z-index: 20;
+}
+
+.lens-selector {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 4px;
+  border-radius: 999px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.lens-btn {
+  min-width: 44px;
+  height: 30px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #d4d4d8;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.lens-btn:active {
+  transform: scale(0.92);
+}
+
+.lens-btn.active {
+  background: var(--accent-gold);
+  color: #09090b;
+}
+
+.shutter-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  padding: 0 10px;
+}
+
+/* Thumbnail Foto Terakhir */
+.thumb-btn {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.26);
+  background: #18181b;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.thumb-btn:active {
+  transform: scale(0.92);
+}
+
+.thumb-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.thumb-live-tag {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.74);
+  color: var(--accent-gold);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* Tombol Shutter Kamera Utama */
+.shutter-btn {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: 4px solid #ffffff;
+  background: transparent;
+  padding: 4px;
+  cursor: pointer;
+  box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.shutter-btn:active,
+.shutter-btn.capturing {
+  transform: scale(0.9);
+  border-color: var(--accent-gold);
+}
+
+.shutter-inner {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: background-color 0.15s ease;
+}
+
+.shutter-btn.capturing .shutter-inner {
+  background: var(--accent-gold);
+}
+
+/* Tombol Putar Kamera Depan/Belakang */
+.flip-btn {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-pill);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.2s ease, background-color 0.15s ease;
+}
+
+.flip-btn:active {
+  transform: rotate(180deg) scale(0.92);
+}
+
+/* --------------------------------------------------------------------------
+   Modal Pratinjau Hasil Live Photo (.JPG)
+   -------------------------------------------------------------------------- */
+.preview-modal {
+  position: fixed;
+  inset: 0;
+  background: #050507;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: calc(env(safe-area-inset-top, 12px) + 6px) 16px calc(env(safe-area-inset-bottom, 16px) + 10px);
+}
+
+.preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.preview-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e4e4e7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-media-box {
+  position: relative;
+  width: 100%;
+  max-width: 480px;
+  margin: 12px auto;
+  flex: 1;
+  border-radius: 22px;
+  overflow: hidden;
+  background: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#previewStillImg,
+#previewLiveVideo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+#previewLiveVideo {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+#previewLiveVideo.playing {
+  opacity: 1;
+}
+
+.preview-hint {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f4f4f5;
+  font-size: 11px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.preview-meta {
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-bottom: 10px;
+}
+
+.preview-actions {
+  display: flex;
+  gap: 10px;
+  max-width: 480px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.action-btn {
+  flex: 1;
+  height: 46px;
+  border-radius: 14px;
+  border: none;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.action-btn:active {
+  transform: scale(0.97);
+}
+
+.action-btn.primary {
+  background: var(--accent-gold);
+  color: #09090b;
+}
+
+.action-btn.secondary {
+  background: #27272a;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
