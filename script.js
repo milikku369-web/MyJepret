@@ -1,11 +1,14 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Balanced High-Res (Live Photo Locked)
+   MyJepret — Mesin Kamera iPhone UI + Galeri Lokal IndexedDB (Live Locked)
    ========================================================================== */
 
 (() => {
   'use strict';
 
   const LENS_PROFILE_KEY = 'myjepret_lens_profile_v2';
+  const DB_NAME = 'MyJepretGalleryDB';
+  const DB_VERSION = 1;
+  const STORE_NAME = 'mediaItems';
 
   const dom = {
     retinaFlashOverlay: document.getElementById('retinaFlashOverlay'),
@@ -48,20 +51,33 @@
     btnLastPhoto: document.getElementById('btnLastPhoto'),
     lastThumbImg: document.getElementById('lastThumbImg'),
     thumbTypeBadge: document.getElementById('thumbTypeBadge'),
+    galleryCountBadge: document.getElementById('galleryCountBadge'),
     btnShutter: document.getElementById('btnShutter'),
     btnFlipCamera: document.getElementById('btnFlipCamera'),
 
     previewModal: document.getElementById('previewModal'),
     btnClosePreview: document.getElementById('btnClosePreview'),
-    previewFileName: document.getElementById('previewFileName'),
+    tabSingleView: document.getElementById('tabSingleView'),
+    tabGalleryGrid: document.getElementById('tabGalleryGrid'),
+    tabGalleryCount: document.getElementById('tabGalleryCount'),
     previewLiveBadge: document.getElementById('previewLiveBadge'),
+
+    singlePreviewPane: document.getElementById('singlePreviewPane'),
+    previewFileName: document.getElementById('previewFileName'),
     previewMediaBox: document.getElementById('previewMediaBox'),
     previewStillImg: document.getElementById('previewStillImg'),
     previewLiveVideo: document.getElementById('previewLiveVideo'),
     previewHintText: document.getElementById('previewHintText'),
     previewMetaInfo: document.getElementById('previewMetaInfo'),
     btnPlayLivePreview: document.getElementById('btnPlayLivePreview'),
+    btnDeleteCurrent: document.getElementById('btnDeleteCurrent'),
     btnDownloadJpg: document.getElementById('btnDownloadJpg'),
+
+    galleryGridPane: document.getElementById('galleryGridPane'),
+    galleryStorageInfo: document.getElementById('galleryStorageInfo'),
+    btnClearAllGallery: document.getElementById('btnClearAllGallery'),
+    galleryEmptyState: document.getElementById('galleryEmptyState'),
+    galleryGridContainer: document.getElementById('galleryGridContainer'),
 
     bufferCanvas: document.getElementById('bufferCanvas')
   };
@@ -107,7 +123,10 @@
     mainFlashStartIdx: 10,
     mainFlashEndIdx: 24,
 
-    lastResult: null
+    // State Galeri Lokal & Item Aktif
+    galleryItems: [],
+    activeItem: null,
+    activeVideoObjectUrl: null
   };
 
   const bufferCtx = dom.bufferCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
@@ -121,7 +140,121 @@
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // --------------------------------------------------------------------------
-  // 0. Profil Lensa Lintas-Reload
+  // 0. Penyimpanan Galeri Lokal Persisten (IndexedDB)
+  // --------------------------------------------------------------------------
+  function openGalleryDb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        reject(new Error('IndexedDB tidak didukung'));
+        return;
+      }
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function saveMediaToLocalGallery(record) {
+    state.galleryItems.unshift(record);
+    refreshGalleryCountersAndThumb();
+    try {
+      const db = await openGalleryDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {}
+  }
+
+  async function loadAllMediaFromLocalGallery() {
+    try {
+      const db = await openGalleryDb();
+      const items = await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      items.sort((a, b) => b.createdAt - a.createdAt);
+      state.galleryItems = items;
+      if (items.length > 0 && !state.activeItem) {
+        state.activeItem = items[0];
+      }
+      refreshGalleryCountersAndThumb();
+    } catch {}
+  }
+
+  async function deleteMediaFromLocalGallery(id) {
+    state.galleryItems = state.galleryItems.filter((item) => item.id !== id);
+    try {
+      const db = await openGalleryDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {}
+
+    refreshGalleryCountersAndThumb();
+    renderGalleryGrid();
+
+    if (state.activeItem && state.activeItem.id === id) {
+      if (state.galleryItems.length > 0) {
+        openSingleItemPreview(state.galleryItems[0]);
+      } else {
+        state.activeItem = null;
+        switchPreviewTab('gallery');
+      }
+    }
+  }
+
+  async function clearAllLocalGallery() {
+    state.galleryItems = [];
+    state.activeItem = null;
+    try {
+      const db = await openGalleryDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {}
+
+    refreshGalleryCountersAndThumb();
+    renderGalleryGrid();
+    switchPreviewTab('gallery');
+  }
+
+  function refreshGalleryCountersAndThumb() {
+    const count = state.galleryItems.length;
+    dom.tabGalleryCount.textContent = String(count);
+
+    if (count > 0) {
+      const latest = state.galleryItems[0];
+      dom.lastThumbImg.src = latest.thumbDataUrl;
+      dom.thumbTypeBadge.textContent = latest.badgeText;
+      dom.thumbTypeBadge.classList.remove('hidden');
+      dom.galleryCountBadge.textContent = String(count);
+      dom.galleryCountBadge.classList.remove('hidden');
+    } else {
+      dom.lastThumbImg.removeAttribute('src');
+      dom.thumbTypeBadge.classList.add('hidden');
+      dom.galleryCountBadge.classList.add('hidden');
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 0B. Profil Lensa Lintas-Reload
   // --------------------------------------------------------------------------
   function loadSavedLensProfile() {
     try {
@@ -565,8 +698,8 @@
 
     const desiredFps = state.cameraMode === 'video' ? state.videoTargetFps : 30;
     const baseConstraints = {
-      width: { ideal: 1920, max: 1920 },
-      height: { ideal: 1440, max: 1440 },
+      width: { ideal: 1920 },
+      height: { ideal: 1440 },
       frameRate: { ideal: desiredFps, max: 60 }
     };
     if (chosenDeviceId) {
@@ -898,7 +1031,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Pengemas Android Motion Photo (.JPG) (Hardware-Accelerated Encode)
+  // 7. Pengemas Android Motion Photo (.JPG) (LOCKED — Jangan Diubah)
   // --------------------------------------------------------------------------
   function dataUrlToUint8Array(dataUrl) {
     const base64 = dataUrl.split(',')[1];
@@ -1027,7 +1160,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 8. Perekaman VIDEO Full HD & Pengambilan FOTO / POTRET
+  // 8. Perekaman VIDEO & Pengambilan FOTO / POTRET + Simpan ke Galeri Lokal
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -1075,7 +1208,7 @@
       if (e.data && e.data.size > 0) state.recordedChunks.push(e.data);
     };
 
-    state.mediaRecorder.onstop = () => {
+    state.mediaRecorder.onstop = async () => {
       setTorch(false);
       if (state.audioStream) {
         state.audioStream.getTracks().forEach((t) => {
@@ -1087,33 +1220,29 @@
       const isMp4 = (state.mediaRecorder.mimeType || '').includes('mp4');
       const ext = isMp4 ? 'mp4' : 'webm';
       const blob = new Blob(state.recordedChunks, { type: state.mediaRecorder.mimeType || 'video/mp4' });
-      const videoUrl = URL.createObjectURL(blob);
 
       const vidSize = getAlignedCaptureSize('9:16');
       dom.bufferCanvas.width = vidSize.width;
       dom.bufferCanvas.height = vidSize.height;
       drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, false);
-      const thumbUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.9);
-
-      if (state.lastResult) {
-        if (state.lastResult.stillUrl) URL.revokeObjectURL(state.lastResult.stillUrl);
-        if (state.lastResult.mp4Url) URL.revokeObjectURL(state.lastResult.mp4Url);
-      }
+      const thumbDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.9);
 
       const fileName = `MyJepret_VID_${getStamp()}.${ext}`;
-      state.lastResult = {
-        blob,
+      const record = {
+        id: `vid_${Date.now()}`,
+        createdAt: Date.now(),
         fileName,
-        stillUrl: thumbUrl,
-        mp4Url: videoUrl,
+        blob,
+        thumbDataUrl,
+        mp4Blob: blob,
         isMotion: false,
         isPureVideo: true,
+        badgeText: 'VID',
         metaText: `Video MyJepret FHD (${ext.toUpperCase()}) • ${(blob.size / (1024 * 1024)).toFixed(2)} MB`
       };
 
-      dom.lastThumbImg.src = thumbUrl;
-      dom.thumbTypeBadge.textContent = 'VID';
-      openPreviewModal(state.lastResult);
+      await saveMediaToLocalGallery(record);
+      openSingleItemPreview(record);
     };
 
     state.isRecordingVideo = true;
@@ -1172,12 +1301,13 @@
       const peakResult = extractBestFlashStillFromPostFrames(isPortrait);
       if (!peakResult || !peakResult.dataUrl) return;
 
-      const stillJpegBytes = dataUrlToUint8Array(peakResult.dataUrl);
+      const stillDataUrl = peakResult.dataUrl;
+      const stillJpegBytes = dataUrlToUint8Array(stillDataUrl);
       const prefix = state.cameraMode === 'portrait' ? 'MyJepret_PT' : 'MyJepret';
       const fileName = `${prefix}_${getStamp()}.jpg`;
 
       let finalBlob = new Blob([stillJpegBytes], { type: 'image/jpeg' });
-      let mp4Url = null;
+      let mp4Blob = null;
       let isMotion = false;
       let metaText = `${state.cameraMode === 'portrait' ? 'Mode Potret' : 'Foto'} (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
 
@@ -1197,33 +1327,27 @@
           const durationSec = (combinedBitmaps.length / state.liveFps).toFixed(1);
 
           finalBlob = buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, presentationTimestampUs);
-          mp4Url = URL.createObjectURL(new Blob([mp4Bytes], { type: 'video/mp4' }));
+          mp4Blob = new Blob([mp4Bytes], { type: 'video/mp4' });
           isMotion = true;
           metaText = `Live Photo (.JPG) • ${durationSec}s • ${size.width}×${size.height} • ${(finalBlob.size / 1024).toFixed(1)} KB`;
         }
       }
 
-      if (state.lastResult) {
-        if (state.lastResult.stillUrl && state.lastResult.stillUrl.startsWith('blob:')) {
-          URL.revokeObjectURL(state.lastResult.stillUrl);
-        }
-        if (state.lastResult.mp4Url) URL.revokeObjectURL(state.lastResult.mp4Url);
-      }
-
-      const stillUrl = URL.createObjectURL(finalBlob);
-      state.lastResult = {
-        blob: finalBlob,
+      const record = {
+        id: `img_${Date.now()}`,
+        createdAt: Date.now(),
         fileName,
-        stillUrl,
-        mp4Url,
+        blob: finalBlob,
+        thumbDataUrl: stillDataUrl,
+        mp4Blob,
         isMotion,
         isPureVideo: false,
+        badgeText: isMotion ? 'LIVE' : (state.cameraMode === 'portrait' ? 'PT' : 'JPG'),
         metaText
       };
 
-      dom.lastThumbImg.src = stillUrl;
-      dom.thumbTypeBadge.textContent = isMotion ? 'LIVE' : (state.cameraMode === 'portrait' ? 'PT' : 'JPG');
-      openPreviewModal(state.lastResult);
+      await saveMediaToLocalGallery(record);
+      openSingleItemPreview(record);
     } finally {
       state.isCollectingPost = false;
       clearAllLiveBuffers();
@@ -1234,20 +1358,49 @@
   }
 
   // --------------------------------------------------------------------------
-  // 9. Pratinjau & Unduh
+  // 9. Pratinjau & Antarmuka Galeri Lokal (Lihat, Unduh, Hapus)
   // --------------------------------------------------------------------------
-  function openPreviewModal(result) {
-    if (!result) return;
-    dom.previewFileName.textContent = result.fileName;
-    dom.previewStillImg.src = result.stillUrl;
-    dom.previewMetaInfo.textContent = result.metaText;
+  function releaseActiveVideoUrl() {
+    if (state.activeVideoObjectUrl) {
+      URL.revokeObjectURL(state.activeVideoObjectUrl);
+      state.activeVideoObjectUrl = null;
+    }
+  }
 
-    if (result.isPureVideo && result.mp4Url) {
-      dom.previewLiveBadge.textContent = 'VIDEO';
+  function switchPreviewTab(tab) {
+    const isSingle = tab === 'single';
+    dom.tabSingleView.classList.toggle('active', isSingle);
+    dom.tabGalleryGrid.classList.toggle('active', !isSingle);
+
+    dom.singlePreviewPane.classList.toggle('hidden', !isSingle);
+    dom.galleryGridPane.classList.toggle('hidden', isSingle);
+
+    if (isSingle && state.activeItem) {
+      dom.previewLiveBadge.textContent = state.activeItem.badgeText;
       dom.previewLiveBadge.classList.remove('hidden');
+    } else {
+      dom.previewLiveBadge.classList.add('hidden');
+      dom.previewLiveVideo.pause();
+      renderGalleryGrid();
+    }
+  }
+
+  function openSingleItemPreview(item) {
+    if (!item) return;
+    state.activeItem = item;
+    releaseActiveVideoUrl();
+
+    dom.previewFileName.textContent = item.fileName;
+    dom.previewStillImg.src = item.thumbDataUrl;
+    dom.previewMetaInfo.textContent = item.metaText;
+    dom.previewLiveBadge.textContent = item.badgeText;
+    dom.previewLiveBadge.classList.remove('hidden');
+
+    if (item.isPureVideo && item.mp4Blob) {
+      state.activeVideoObjectUrl = URL.createObjectURL(item.mp4Blob);
       dom.btnPlayLivePreview.classList.add('hidden');
       dom.previewHintText.classList.add('hidden');
-      dom.previewLiveVideo.src = result.mp4Url;
+      dom.previewLiveVideo.src = state.activeVideoObjectUrl;
       dom.previewLiveVideo.muted = false;
       dom.previewLiveVideo.loop = true;
       dom.previewLiveVideo.classList.add('playing');
@@ -1255,24 +1408,70 @@
         dom.previewLiveVideo.muted = true;
         dom.previewLiveVideo.play().catch(() => {});
       });
-    } else if (result.isMotion && result.mp4Url) {
-      dom.previewLiveBadge.textContent = 'LIVE';
-      dom.previewLiveBadge.classList.remove('hidden');
+    } else if (item.isMotion && item.mp4Blob) {
+      state.activeVideoObjectUrl = URL.createObjectURL(item.mp4Blob);
       dom.btnPlayLivePreview.classList.remove('hidden');
       dom.previewHintText.classList.remove('hidden');
-      dom.previewLiveVideo.src = result.mp4Url;
+      dom.previewLiveVideo.src = state.activeVideoObjectUrl;
       dom.previewLiveVideo.muted = true;
       dom.previewLiveVideo.classList.remove('playing');
       playLiveClipOnce();
     } else {
-      dom.previewLiveBadge.classList.add('hidden');
       dom.btnPlayLivePreview.classList.add('hidden');
       dom.previewHintText.classList.add('hidden');
       dom.previewLiveVideo.removeAttribute('src');
       dom.previewLiveVideo.classList.remove('playing');
     }
 
+    switchPreviewTab('single');
     dom.previewModal.classList.remove('hidden');
+  }
+
+  function renderGalleryGrid() {
+    const items = state.galleryItems;
+    const totalBytes = items.reduce((acc, it) => acc + (it.blob ? it.blob.size : 0), 0);
+    const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+    dom.galleryStorageInfo.textContent = `${items.length} file (${totalMb} MB)`;
+
+    dom.galleryGridContainer.innerHTML = '';
+    if (items.length === 0) {
+      dom.galleryEmptyState.classList.remove('hidden');
+      return;
+    }
+    dom.galleryEmptyState.classList.add('hidden');
+
+    for (const item of items) {
+      const card = document.createElement('div');
+      card.className = 'gallery-card';
+
+      const img = document.createElement('img');
+      img.src = item.thumbDataUrl;
+      img.alt = item.fileName;
+      img.loading = 'lazy';
+
+      const badge = document.createElement('span');
+      badge.className = 'gallery-card-badge';
+      badge.textContent = item.badgeText;
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'gallery-card-del';
+      delBtn.setAttribute('aria-label', 'Hapus foto');
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteMediaFromLocalGallery(item.id);
+      });
+
+      card.addEventListener('click', () => {
+        openSingleItemPreview(item);
+      });
+
+      card.appendChild(img);
+      card.appendChild(badge);
+      card.appendChild(delBtn);
+      dom.galleryGridContainer.appendChild(card);
+    }
   }
 
   function playLiveClipOnce() {
@@ -1288,15 +1487,16 @@
     };
   }
 
-  function downloadLastMedia() {
-    if (!state.lastResult) return;
-    const url = state.lastResult.isPureVideo ? state.lastResult.mp4Url : state.lastResult.stillUrl;
+  function downloadActiveMedia() {
+    if (!state.activeItem || !state.activeItem.blob) return;
+    const downloadUrl = URL.createObjectURL(state.activeItem.blob);
     const a = document.createElement('a');
-    a.href = url;
-    a.download = state.lastResult.fileName;
+    a.href = downloadUrl;
+    a.download = state.activeItem.fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 4000);
   }
 
   // --------------------------------------------------------------------------
@@ -1464,19 +1664,34 @@
       startCamera({ targetZoom: 1.0 });
     });
 
+    // Buka Galeri Lokal dari Thumbnail Pojok Kiri Bawah
     dom.btnLastPhoto.addEventListener('click', () => {
-      if (state.lastResult) openPreviewModal(state.lastResult);
+      dom.previewModal.classList.remove('hidden');
+      if (state.galleryItems.length > 0) {
+        switchPreviewTab('gallery');
+      } else {
+        switchPreviewTab('gallery');
+      }
+    });
+
+    dom.tabSingleView.addEventListener('click', () => {
+      if (state.activeItem) openSingleItemPreview(state.activeItem);
+    });
+
+    dom.tabGalleryGrid.addEventListener('click', () => {
+      switchPreviewTab('gallery');
     });
 
     dom.btnClosePreview.addEventListener('click', () => {
       dom.previewLiveVideo.pause();
+      releaseActiveVideoUrl();
       dom.previewModal.classList.add('hidden');
     });
 
     dom.btnPlayLivePreview.addEventListener('click', playLiveClipOnce);
 
     dom.previewMediaBox.addEventListener('pointerdown', () => {
-      if (!state.lastResult || !state.lastResult.isMotion) return;
+      if (!state.activeItem || !state.activeItem.isMotion) return;
       const vid = dom.previewLiveVideo;
       vid.loop = true;
       vid.currentTime = 0;
@@ -1486,7 +1701,7 @@
 
     const stopHold = () => {
       const vid = dom.previewLiveVideo;
-      if (!state.lastResult || state.lastResult.isPureVideo || !vid.loop) return;
+      if (!state.activeItem || state.activeItem.isPureVideo || !vid.loop) return;
       vid.pause();
       vid.loop = false;
       vid.classList.remove('playing');
@@ -1494,11 +1709,24 @@
     dom.previewMediaBox.addEventListener('pointerup', stopHold);
     dom.previewMediaBox.addEventListener('pointerleave', stopHold);
 
-    dom.btnDownloadJpg.addEventListener('click', downloadLastMedia);
+    dom.btnDeleteCurrent.addEventListener('click', () => {
+      if (state.activeItem) {
+        deleteMediaFromLocalGallery(state.activeItem.id);
+      }
+    });
+
+    dom.btnClearAllGallery.addEventListener('click', () => {
+      if (state.galleryItems.length > 0) {
+        clearAllLocalGallery();
+      }
+    });
+
+    dom.btnDownloadJpg.addEventListener('click', downloadActiveMedia);
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('DOMContentLoaded', async () => {
     loadSavedLensProfile();
+    await loadAllMediaFromLocalGallery();
     switchCameraMode('photo');
     bindEvents();
     startCamera({ targetZoom: 1.0 });
