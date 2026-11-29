@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + HD Sharp 24fps Live Photo (.JPG)
+   MyJepret — Mesin Kamera iPhone UI + Peak-Flash Live Photo & Instant Gallery
    ========================================================================== */
 
 (() => {
@@ -114,16 +114,16 @@
     videoTimerInterval: null,
     videoSeconds: 0,
 
-    // Live Photo HD 24fps (~2.5 detik, 60 frame HD)
+    // Live Photo HD 24fps
     liveRaf: null,
     lastSampleTs: 0,
     preBuffer: [],
     postFrames: [],
-    postTargetCount: 30,
+    postTargetCount: 32,
     isCollectingPost: false,
     liveFps: 24,
     mainFlashStartIdx: 8,
-    mainFlashEndIdx: 20,
+    mainFlashEndIdx: 22,
     peakStillDataUrl: null,
 
     // State Galeri Lokal
@@ -238,6 +238,27 @@
     }
   }
 
+  function syncOpenGalleryModalIfNeeded(updatedRecord) {
+    if (dom.previewModal.classList.contains('hidden')) return;
+
+    // Jika tab Grid Galeri sedang terbuka, langsung render ulang kartu terbaru
+    if (!dom.galleryGridPane.classList.contains('hidden')) {
+      renderGalleryGrid();
+    }
+
+    // Jika user sedang melihat item ini di pratinjau tunggal saat encoding LIVE baru selesai
+    if (
+      !dom.singlePreviewPane.classList.contains('hidden') &&
+      state.activeItem &&
+      state.activeItem.id === updatedRecord.id &&
+      updatedRecord.isMotion &&
+      updatedRecord.mp4Blob &&
+      !state.activeVideoObjectUrl
+    ) {
+      openSingleItemPreview(updatedRecord);
+    }
+  }
+
   async function saveMediaToLocalGallery(record) {
     if (!record.compactThumbUrl) {
       record.compactThumbUrl = createCompactThumbnailFromCanvas(dom.bufferCanvas) || record.thumbDataUrl;
@@ -253,6 +274,7 @@
     state.activeItem = state.galleryItems[0];
     refreshGalleryCountersAndThumb();
     persistMetadataToLocalStorage();
+    syncOpenGalleryModalIfNeeded(record);
 
     try {
       const fileBuffer = record.blob ? await record.blob.arrayBuffer() : null;
@@ -645,7 +667,6 @@
   }
 
   function getLiveClipDimensions() {
-    // Resolusi HD tinggi (kelipatan 16) agar video Live Photo tajam & tidak pecah
     if (state.aspectRatio === '1:1') return { width: 960, height: 960 };
     if (state.aspectRatio === '9:16') return { width: 768, height: 1360 };
     return { width: 960, height: 1280 };
@@ -1100,7 +1121,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Ritme Flash & Full-Resolution Still Capture
+  // 6. Ritme Flash & Peak-Flash Still Capture (Foto Statik Terang Penuh)
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -1139,7 +1160,8 @@
     if (state.flashMode === 'on') {
       state.mainFlashStartIdx = Math.max(0, state.postFrames.length);
       await setTorch(true);
-      await sleep(240);
+      // Tunggu 420ms agar AE & lampu LED mencapai puncak cahaya sebelum menjepret foto statik
+      await sleep(420);
       snapFullResStillToBuffer(isPortrait);
       await sleep(140);
       state.mainFlashEndIdx = Math.max(state.mainFlashStartIdx + 1, state.postFrames.length);
@@ -1152,7 +1174,7 @@
       return;
     }
 
-    // Mode KEDIP: pre-flash singkat lalu main flash dengan jepretan penuh sensor
+    // Mode KEDIP: pre-flash singkat lalu main flash dengan jeda cukup untuk AE sensor
     await setTorch(true);
     await sleep(160);
     await setTorch(false);
@@ -1161,7 +1183,8 @@
 
     state.mainFlashStartIdx = Math.max(0, state.postFrames.length);
     await setTorch(true);
-    await sleep(260);
+    // Tunggu 440ms hingga lampu LED menyala terang stabil di sensor sebelum ambil still
+    await sleep(440);
     snapFullResStillToBuffer(isPortrait);
     await sleep(140);
     state.mainFlashEndIdx = Math.max(state.mainFlashStartIdx + 1, state.postFrames.length + 1);
@@ -1175,7 +1198,7 @@
     }
   }
 
-  function extractBestFlashStillFromPostFrames(isPortrait) {
+  function extractBestFlashStillFromPostFrames(isPortrait, canUseFlash) {
     const frames = state.postFrames;
     let bestIdx = 0;
     let bestScore = -1;
@@ -1189,6 +1212,20 @@
         if (score > bestScore) {
           bestScore = score;
           bestIdx = i;
+        }
+      }
+
+      // Jika saat snapFullResStillToBuffer cahaya flash belum mencapai puncak dibanding frame puncak di postFrames,
+      // gunakan frame puncak paling terang dari postFrames HD (960x1280) agar foto statik pasti menyala
+      if (canUseFlash) {
+        const currentStillScore = state.peakStillDataUrl ? scoreCanvasBrightnessFast(dom.bufferCanvas) : -1;
+        if (bestScore > currentStillScore + 4) {
+          bufferCtx.save();
+          bufferCtx.imageSmoothingEnabled = true;
+          bufferCtx.imageSmoothingQuality = 'high';
+          bufferCtx.drawImage(frames[bestIdx], 0, 0, dom.bufferCanvas.width, dom.bufferCanvas.height);
+          bufferCtx.restore();
+          state.peakStillDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.96);
         }
       }
     }
@@ -1439,7 +1476,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 8. Perekaman VIDEO & Pengambilan FOTO / POTRET (Langsung Simpan Tanpa Modal)
+  // 8. Perekaman VIDEO & Pengambilan FOTO / POTRET (Langsung Masuk Galeri)
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -1578,7 +1615,7 @@
       await runFlashTimeline(postDurationTargetMs, canUseFlash, isPortrait);
       state.isCollectingPost = false;
 
-      const peakResult = extractBestFlashStillFromPostFrames(isPortrait);
+      const peakResult = extractBestFlashStillFromPostFrames(isPortrait, canUseFlash);
       if (!peakResult || !peakResult.dataUrl) return;
 
       const stillDataUrl = peakResult.dataUrl;
@@ -1594,9 +1631,21 @@
       let badgeText = state.cameraMode === 'portrait' ? 'PT' : 'JPG';
       let metaText = `${state.cameraMode === 'portrait' ? 'Mode Potret' : 'Foto'} (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
 
-      dom.galleryPlaceholderIcon.classList.add('hidden');
-      dom.lastThumbImg.src = stillDataUrl;
-      dom.lastThumbImg.classList.remove('hidden');
+      // Simpan foto ke galeri lokal SEGERA sebelum encoding video berjalan,
+      // agar langsung muncul begitu user membuka galeri tanpa harus tutup-buka ulang
+      await saveMediaToLocalGallery({
+        id: recordId,
+        createdAt: Date.now(),
+        fileName,
+        blob: finalBlob,
+        thumbDataUrl: stillDataUrl,
+        compactThumbUrl,
+        mp4Blob: null,
+        isMotion: false,
+        isPureVideo: false,
+        badgeText,
+        metaText
+      });
 
       const combinedFrames = [...state.preBuffer, ...state.postFrames];
       if (state.liveEnabled && combinedFrames.length >= 6) {
@@ -1612,22 +1661,22 @@
           isMotion = true;
           badgeText = 'LIVE';
           metaText = `Live Photo HD (.JPG) • ${durationSec}s • ${size.width}×${size.height} • ${(finalBlob.size / 1024).toFixed(1)} KB`;
+
+          await saveMediaToLocalGallery({
+            id: recordId,
+            createdAt: Date.now(),
+            fileName,
+            blob: finalBlob,
+            thumbDataUrl: stillDataUrl,
+            compactThumbUrl,
+            mp4Blob,
+            isMotion,
+            isPureVideo: false,
+            badgeText,
+            metaText
+          });
         }
       }
-
-      await saveMediaToLocalGallery({
-        id: recordId,
-        createdAt: Date.now(),
-        fileName,
-        blob: finalBlob,
-        thumbDataUrl: stillDataUrl,
-        compactThumbUrl,
-        mp4Blob,
-        isMotion,
-        isPureVideo: false,
-        badgeText,
-        metaText
-      });
     } finally {
       state.isCollectingPost = false;
       clearAllLiveBuffers();
