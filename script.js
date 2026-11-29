@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Crisp Double-Flash & Peak Live Photo
+   MyJepret — Mesin Kamera iPhone UI + Hardware Rolling Live Photo & Dual-Flash
    ========================================================================== */
 
 (() => {
@@ -71,6 +71,7 @@
     stream: null,
     audioStream: null,
     videoTrack: null,
+    imageCapture: null,
     facingMode: 'environment',
     currentZoom: 1.0,
     digitalCropZoom: 1.0,
@@ -97,16 +98,19 @@
     videoTimerInterval: null,
     videoSeconds: 0,
 
-    bufferRaf: null,
-    lastBufferSampleTs: 0,
-    ringBuffer: [], // { bitmap, ts }
-    maxBufferFrames: 45,
-    targetFps: 30,
+    // Rolling Hardware Live Photo Recorder (Smooth 30fps native stream)
+    liveCanvas: document.createElement('canvas'),
+    liveCanvasRaf: null,
+    liveRecorder: null,
+    liveInitSegment: null,
+    liveRollingChunks: [], // { data: Blob, ts: number }
+    liveMimeType: '',
 
     lastResult: null
   };
 
   const bufferCtx = dom.bufferCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
+  const liveCtx = state.liveCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
   const lumaCtx = dom.lumaCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
   const transCtx = dom.lensTransitionCanvas.getContext('2d', { alpha: false });
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -272,6 +276,7 @@
       dom.btnRatio.classList.remove('hidden');
       dom.btnLiveToggle.classList.remove('hidden');
       dom.recBufferBadge.textContent = state.liveEnabled ? 'LIVE' : 'POTRET';
+      if (state.liveEnabled) startRollingLiveBuffer();
     } else if (mode === 'video') {
       dom.portraitDepthOverlay.classList.add('hidden');
       dom.portraitLightingBadge.classList.add('hidden');
@@ -281,6 +286,7 @@
       dom.btnRatio.classList.add('hidden');
       dom.btnLiveToggle.classList.add('hidden');
       dom.recBufferBadge.textContent = `HD ${state.videoTargetFps}`;
+      stopRollingLiveBuffer();
     } else {
       dom.portraitDepthOverlay.classList.add('hidden');
       dom.portraitLightingBadge.classList.add('hidden');
@@ -289,6 +295,7 @@
       dom.btnRatio.classList.remove('hidden');
       dom.btnLiveToggle.classList.remove('hidden');
       dom.recBufferBadge.textContent = state.liveEnabled ? 'LIVE' : 'FOTO';
+      if (state.liveEnabled) startRollingLiveBuffer();
     }
 
     if ((mode === 'video' || prevMode === 'video') && state.videoTrack) {
@@ -312,7 +319,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Kelipatan 16 & Kanvas Mikro 32x32
+  // 2. Dimensi Kelipatan 16 & Helper Pemotongan Frame
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio) {
     if (state.cameraMode === 'video') return { width: 720, height: 1280 };
@@ -330,9 +337,8 @@
     for (let i = 0; i < data.length; i += 4) {
       const y = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
       totalLuma += y;
-      // Beri bobot sangat tinggi pada titik kilatan flash putih terang (flare)
-      if (y > 235) flareScore += (y - 235) * 8.0;
-      else if (y > 200) flareScore += (y - 200) * 2.5;
+      if (y > 235) flareScore += (y - 235) * 9.0;
+      else if (y > 200) flareScore += (y - 200) * 3.0;
     }
     return totalLuma / 1024 + flareScore / 128;
   }
@@ -422,79 +428,136 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Fluid Ring-Buffer (ImageBitmap) — Gerakan Mulus Tanpa Patah-Patah
+  // 4. Rolling Hardware Live Photo Recorder (30fps Native Smooth Motion)
   // --------------------------------------------------------------------------
-  function clearRingBuffer() {
-    for (const item of state.ringBuffer) {
-      if (item && item.bitmap && typeof item.bitmap.close === 'function') {
-        try { item.bitmap.close(); } catch {}
-      }
-    }
-    state.ringBuffer = [];
+  function getPreferredLiveMime() {
+    if (!window.MediaRecorder) return '';
+    const candidates = [
+      'video/mp4;codecs=avc1',
+      'video/mp4',
+      'video/webm;codecs=vp8',
+      'video/webm'
+    ];
+    return candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
   }
 
-  function startRingBuffer() {
-    stopRingBuffer();
-    const minIntervalMs = 1000 / (state.targetFps + 2);
-    let grabbing = false;
+  function startRollingLiveBuffer() {
+    stopRollingLiveBuffer();
+    if (!state.liveEnabled || state.cameraMode === 'video' || !state.stream) return;
 
-    const loop = (now) => {
-      state.bufferRaf = requestAnimationFrame(loop);
+    const size = getAlignedCaptureSize(state.aspectRatio);
+    state.liveCanvas.width = size.width;
+    state.liveCanvas.height = size.height;
+    state.liveInitSegment = null;
+    state.liveRollingChunks = [];
 
-      if (!state.liveEnabled || state.cameraMode === 'video' || state.isSwitchingLens) return;
-      if (grabbing || now - state.lastBufferSampleTs < minIntervalMs) return;
-
-      const vid = dom.viewfinder;
-      if (!vid || vid.readyState < 2 || !vid.videoWidth || !vid.videoHeight) return;
-
-      state.lastBufferSampleTs = now;
-      grabbing = true;
-
-      if (typeof createImageBitmap === 'function') {
-        createImageBitmap(vid)
-          .then((bitmap) => {
-            grabbing = false;
-            if (!state.liveEnabled || state.cameraMode === 'video') {
-              bitmap.close();
-              return;
-            }
-            state.ringBuffer.push({ bitmap, ts: performance.now() });
-            while (state.ringBuffer.length > state.maxBufferFrames) {
-              const evicted = state.ringBuffer.shift();
-              if (evicted && evicted.bitmap) {
-                try { evicted.bitmap.close(); } catch {}
-              }
-            }
-          })
-          .catch(() => {
-            grabbing = false;
-          });
-      } else {
-        grabbing = false;
-      }
+    const renderToLiveCanvas = () => {
+      state.liveCanvasRaf = requestAnimationFrame(renderToLiveCanvas);
+      if (!state.liveEnabled || state.cameraMode === 'video') return;
+      const isPortrait = state.cameraMode === 'portrait';
+      drawCroppedVideoFrame(state.liveCanvas, liveCtx, isPortrait);
     };
+    state.liveCanvasRaf = requestAnimationFrame(renderToLiveCanvas);
 
-    state.bufferRaf = requestAnimationFrame(loop);
+    if (typeof state.liveCanvas.captureStream !== 'function' || !window.MediaRecorder) return;
+
+    try {
+      const canvasStream = state.liveCanvas.captureStream(30);
+      const mimeType = getPreferredLiveMime();
+      state.liveMimeType = mimeType;
+
+      const options = { videoBitsPerSecond: 4_500_000 };
+      if (mimeType) options.mimeType = mimeType;
+
+      const rec = new MediaRecorder(canvasStream, options);
+      state.liveRecorder = rec;
+
+      rec.ondataavailable = (e) => {
+        if (!e.data || e.data.size === 0) return;
+        const now = performance.now();
+
+        if (!state.liveInitSegment) {
+          state.liveInitSegment = e.data;
+          return;
+        }
+
+        state.liveRollingChunks.push({ data: e.data, ts: now });
+
+        // Pertahankan ~1.8 detik terakhir di rolling buffer
+        if (!state.isCapturing) {
+          const cutoff = now - 1800;
+          while (state.liveRollingChunks.length > 6 && state.liveRollingChunks[0].ts < cutoff) {
+            state.liveRollingChunks.shift();
+          }
+        }
+      };
+
+      // Potong per 250ms agar sangat responsif & mulus
+      rec.start(250);
+    } catch {
+      state.liveRecorder = null;
+    }
   }
 
-  function stopRingBuffer() {
-    if (state.bufferRaf) {
-      cancelAnimationFrame(state.bufferRaf);
-      state.bufferRaf = null;
+  function stopRollingLiveBuffer() {
+    if (state.liveCanvasRaf) {
+      cancelAnimationFrame(state.liveCanvasRaf);
+      state.liveCanvasRaf = null;
     }
+    if (state.liveRecorder) {
+      try {
+        if (state.liveRecorder.state !== 'inactive') state.liveRecorder.stop();
+      } catch {}
+      state.liveRecorder = null;
+    }
+    state.liveInitSegment = null;
+    state.liveRollingChunks = [];
+  }
+
+  async function finalizeRollingLiveClipBlob() {
+    if (!state.liveRecorder || state.liveRecorder.state === 'inactive') return null;
+
+    return new Promise((resolve) => {
+      const rec = state.liveRecorder;
+      const initSeg = state.liveInitSegment;
+      const savedChunks = state.liveRollingChunks.slice(-7).map((c) => c.data);
+      const mime = rec.mimeType || state.liveMimeType || 'video/mp4';
+
+      const onFinalData = (e) => {
+        if (e.data && e.data.size > 0) savedChunks.push(e.data);
+      };
+
+      rec.addEventListener('dataavailable', onFinalData);
+      rec.onstop = () => {
+        rec.removeEventListener('dataavailable', onFinalData);
+        const parts = initSeg ? [initSeg, ...savedChunks] : savedChunks;
+        if (parts.length === 0) {
+          resolve(null);
+          return;
+        }
+        resolve(new Blob(parts, { type: mime }));
+      };
+
+      try {
+        rec.stop();
+      } catch {
+        resolve(null);
+      }
+    });
   }
 
   // --------------------------------------------------------------------------
   // 5. Pembukaan Kamera & Sistem Animasi Zoom Halus
   // --------------------------------------------------------------------------
   function stopCurrentStream() {
-    stopRingBuffer();
+    stopRollingLiveBuffer();
     if (state.stream) {
       state.stream.getTracks().forEach((t) => {
         try { t.stop(); } catch {}
       });
       state.stream = null;
       state.videoTrack = null;
+      state.imageCapture = null;
     }
   }
 
@@ -539,7 +602,6 @@
     }
 
     stopCurrentStream();
-    clearRingBuffer();
 
     const desiredFps = state.cameraMode === 'video' ? state.videoTargetFps : 30;
     const baseConstraints = {
@@ -576,6 +638,14 @@
     state.videoTrack = stream.getVideoTracks()[0] || null;
     dom.viewfinder.srcObject = stream;
 
+    if (state.videoTrack && typeof window.ImageCapture === 'function') {
+      try {
+        state.imageCapture = new ImageCapture(state.videoTrack);
+      } catch {
+        state.imageCapture = null;
+      }
+    }
+
     try { await dom.viewfinder.play(); } catch {}
 
     if (state.facingMode === 'environment' && !state.savedProfile) {
@@ -607,9 +677,10 @@
     updateFlashButtonAvailability();
     if (state.cameraMode === 'video') {
       dom.recBufferBadge.textContent = `HD ${state.videoTargetFps}`;
+    } else if (state.liveEnabled) {
+      startRollingLiveBuffer();
     }
 
-    startRingBuffer();
     return true;
   }
 
@@ -765,7 +836,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Ritme Kedip Flash Cepat & Tangkap Puncak Kilatan (Sebelum AE Meredup)
+  // 6. Dual-Pulse Flash iPhone + Tangkapan Jepretan Tajam di Puncak Kilatan
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -778,42 +849,28 @@
     } catch {}
   }
 
-  async function grabCurrentBitmapFrame() {
-    const vid = dom.viewfinder;
-    if (!vid || vid.readyState < 2 || !vid.videoWidth) return null;
-    try {
-      return await createImageBitmap(vid);
-    } catch {
-      return null;
-    }
-  }
-
-  async function samplePeakFlashBurst(isPortrait, burstCount = 5, stepMs = 35) {
-    const candidates = [];
-    for (let i = 0; i < burstCount; i++) {
-      if (drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) {
-        const luma = computeMicroLumaScore(dom.bufferCanvas);
-        const dataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.94);
-        const bitmap = await grabCurrentBitmapFrame();
-        candidates.push({
-          dataUrl,
-          luma,
-          bitmap,
-          ts: performance.now()
-        });
-      }
-      if (i < burstCount - 1) await sleep(stepMs);
+  async function captureCrispStillJpeg(isPortrait) {
+    // 1. Coba hardware ImageCapture.grabFrame() dulu untuk ketajaman maksimal tanpa lag
+    if (state.imageCapture && typeof state.imageCapture.grabFrame === 'function') {
+      try {
+        const bitmap = await state.imageCapture.grabFrame();
+        drawCroppedSource(bitmap, bitmap.width, bitmap.height, dom.bufferCanvas, bufferCtx, isPortrait);
+        bitmap.close();
+        return {
+          dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.95),
+          luma: computeMicroLumaScore(dom.bufferCanvas)
+        };
+      } catch {}
     }
 
-    candidates.sort((a, b) => b.luma - a.luma);
-    const winner = candidates[0] || null;
-
-    for (let i = 1; i < candidates.length; i++) {
-      if (candidates[i].bitmap) {
-        try { candidates[i].bitmap.close(); } catch {}
-      }
+    // 2. Fallback langsung dari stream video aktif
+    if (drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) {
+      return {
+        dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.95),
+        luma: computeMicroLumaScore(dom.bufferCanvas)
+      };
     }
-    return winner;
+    return null;
   }
 
   async function runFlashAndCaptureSequence() {
@@ -829,58 +886,55 @@
 
     // 1. Tanpa Flash
     if (!canUseFlash) {
-      if (state.liveEnabled) await sleep(200);
-      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait);
-      const peakBitmap = await grabCurrentBitmapFrame();
-      return {
-        stillDataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.94),
-        peakBitmap,
-        cutoffTs: performance.now()
-      };
+      if (state.liveEnabled) await sleep(180);
+      const shot = await captureCrispStillJpeg(isPortrait);
+      return shot ? shot.dataUrl : null;
     }
 
-    // 2. Flash ON (Langsung menyala terang lalu tangkap di puncak kilatan)
+    // 2. Flash ON (Menyala terang penuh -> Jepret saat kilatan stabil)
     if (state.flashMode === 'on') {
       await setTorch(true);
-      await sleep(210);
-      const winner = await samplePeakFlashBurst(isPortrait, 5, 35);
-      await setTorch(false);
+      await sleep(240);
 
-      return {
-        stillDataUrl: winner ? winner.dataUrl : dom.bufferCanvas.toDataURL('image/jpeg', 0.94),
-        peakBitmap: winner ? winner.bitmap : null,
-        cutoffTs: winner ? winner.ts : performance.now()
-      };
+      const s1 = await captureCrispStillJpeg(isPortrait);
+      await sleep(60);
+      const s2 = await captureCrispStillJpeg(isPortrait);
+
+      await setTorch(false);
+      if (s1 && s2) return s2.luma >= s1.luma ? s2.dataUrl : s1.dataUrl;
+      return (s2 || s1)?.dataUrl || null;
     }
 
-    // 3. Flash KEDIP (Pre-Flash singkat -> Jeda cepat -> Main Flash Puncak Sebelum AE Meredup!)
-    const preFlashCutoffTs = performance.now();
+    // 3. Flash KEDIP (Ritme iPhone: Kedip Metering -> Jeda Reset AE -> Main Flash Puncak)
+    // Tahap A: Pre-flash singkat 160ms
+    await setTorch(true);
+    await sleep(160);
+    await setTorch(false);
 
-    // Kedipan pertama (singkat 220ms agar LED fisik menyala kilat lalu padam)
+    // Tahap B: Jeda 320ms agar sensor kembali terang normal setelah kedipan pertama
+    await sleep(320);
+
+    // Tahap C: Flash utama menyala terang -> Tunggu 220ms agar LED menyala penuh di cermin
     await setTorch(true);
     await sleep(220);
+
+    // Jepret 2 sampel cepat pada puncak cahaya sebelum AE sempat meredupkan gambar
+    const shotA = await captureCrispStillJpeg(isPortrait);
+    await sleep(55);
+    const shotB = await captureCrispStillJpeg(isPortrait);
+
+    // Tahan flash 90ms ekstra agar ujung video Live Photo benar-benar tertutup kilatan terang
+    await sleep(90);
     await setTorch(false);
 
-    // Jeda pendek 140ms (cukup untuk transisi kedip tanpa membuat sensor kehilangan momentum)
-    await sleep(140);
-
-    // Flash kedua (puncak utama) -> Tangkap cepat tepat saat LED menyala penuh!
-    await setTorch(true);
-    await sleep(200); // Waktu yang pas saat LED menyala penuh & kilatan cermin berada di puncaknya
-
-    const winner = await samplePeakFlashBurst(isPortrait, 5, 32);
-    await setTorch(false);
-
-    return {
-      stillDataUrl: winner ? winner.dataUrl : dom.bufferCanvas.toDataURL('image/jpeg', 0.94),
-      peakBitmap: winner ? winner.bitmap : null,
-      // Potong buffer tepat sebelum kedipan pertama agar klip langsung menuju kilatan puncak
-      cutoffTs: preFlashCutoffTs + 260
-    };
+    if (shotA && shotB) {
+      return shotB.luma >= shotA.luma ? shotB.dataUrl : shotA.dataUrl;
+    }
+    return (shotB || shotA)?.dataUrl || null;
   }
 
   // --------------------------------------------------------------------------
-  // 7. Pengemas Android Motion Photo (.JPG) Mulus dari ImageBitmap
+  // 7. Pengemas Android Motion Photo (.JPG)
   // --------------------------------------------------------------------------
   function dataUrlToUint8Array(dataUrl) {
     const base64 = dataUrl.split(',')[1];
@@ -890,65 +944,7 @@
     return bytes;
   }
 
-  async function encodeBitmapsToMp4(bitmaps, width, height, fps, isPortrait) {
-    if (!window.Mp4Muxer || typeof VideoEncoder === 'undefined' || bitmaps.length === 0) return null;
-
-    const { Muxer, ArrayBufferTarget } = window.Mp4Muxer;
-    const target = new ArrayBufferTarget();
-    const muxer = new Muxer({
-      target,
-      video: { codec: 'avc', width, height },
-      fastStart: 'in-memory'
-    });
-
-    const encoder = new VideoEncoder({
-      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-      error: () => {}
-    });
-
-    encoder.configure({
-      codec: 'avc1.42E01F',
-      width,
-      height,
-      bitrate: 4_500_000,
-      framerate: fps
-    });
-
-    const workCanvas = document.createElement('canvas');
-    workCanvas.width = width;
-    workCanvas.height = height;
-    const workCtx = workCanvas.getContext('2d', { alpha: false });
-    const frameDurationUs = Math.round(1_000_000 / fps);
-
-    for (let i = 0; i < bitmaps.length; i++) {
-      const bmp = bitmaps[i];
-      if (!bmp || !bmp.width || !bmp.height) continue;
-
-      drawCroppedSource(bmp, bmp.width, bmp.height, workCanvas, workCtx, isPortrait);
-      const vf = new VideoFrame(workCanvas, {
-        timestamp: i * frameDurationUs,
-        duration: frameDurationUs
-      });
-      encoder.encode(vf, { keyFrame: i === 0 || i % 15 === 0 });
-      vf.close();
-    }
-
-    await encoder.flush();
-    encoder.close();
-    muxer.finalize();
-
-    const mp4Bytes = new Uint8Array(target.buffer);
-    if (
-      mp4Bytes.byteLength < 2048 ||
-      mp4Bytes[4] !== 0x66 || mp4Bytes[5] !== 0x74 ||
-      mp4Bytes[6] !== 0x79 || mp4Bytes[7] !== 0x70
-    ) {
-      return null;
-    }
-    return mp4Bytes;
-  }
-
-  function buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, presentationTimestampUs) {
+  function buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, presentationTimestampUs = 1_200_000) {
     let eoiPos = stillJpegBytes.length;
     for (let i = stillJpegBytes.length - 2; i >= 2; i--) {
       if (stillJpegBytes[i] === 0xff && stillJpegBytes[i + 1] === 0xd9) {
@@ -1129,14 +1125,12 @@
     state.isCapturing = true;
     dom.btnShutter.classList.add('capturing');
 
-    let peakBitmap = null;
     try {
-      const captureData = await runFlashAndCaptureSequence();
-      if (!captureData) return;
+      const stillDataUrl = await runFlashAndCaptureSequence();
+      if (!stillDataUrl) return;
 
-      peakBitmap = captureData.peakBitmap;
       const size = getAlignedCaptureSize(state.aspectRatio);
-      const stillJpegBytes = dataUrlToUint8Array(captureData.stillDataUrl);
+      const stillJpegBytes = dataUrlToUint8Array(stillDataUrl);
       const prefix = state.cameraMode === 'portrait' ? 'MyJepret_PT' : 'MyJepret';
       const fileName = `${prefix}_${getStamp()}.jpg`;
 
@@ -1145,34 +1139,19 @@
       let isMotion = false;
       let metaText = `${state.cameraMode === 'portrait' ? 'Mode Potret' : 'Foto'} (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
 
-      if (state.liveEnabled && state.ringBuffer.length >= 6) {
-        const validPreFrames = state.ringBuffer
-          .filter((item) => item.ts <= captureData.cutoffTs)
-          .slice(-34)
-          .map((item) => item.bitmap);
-
-        // Kunci 4 frame terakhir tepat di puncak kilatan flash (sehingga Live Photo berhenti di momen paling terang!)
-        const timelineBitmaps = peakBitmap
-          ? [...validPreFrames, peakBitmap, peakBitmap, peakBitmap, peakBitmap]
-          : validPreFrames;
-
-        const isPortrait = state.cameraMode === 'portrait';
-        const mp4Bytes = await encodeBitmapsToMp4(
-          timelineBitmaps,
-          size.width,
-          size.height,
-          state.targetFps,
-          isPortrait
-        );
-
-        if (mp4Bytes) {
-          const frameDurationUs = Math.round(1_000_000 / state.targetFps);
-          const presentationTimestampUs = Math.max(0, (timelineBitmaps.length - 1) * frameDurationUs);
-
-          finalBlob = buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, presentationTimestampUs);
-          mp4Url = URL.createObjectURL(new Blob([mp4Bytes], { type: 'video/mp4' }));
+      if (state.liveEnabled) {
+        const liveClipBlob = await finalizeRollingLiveClipBlob();
+        if (liveClipBlob && liveClipBlob.size > 2048) {
+          mp4Url = URL.createObjectURL(liveClipBlob);
           isMotion = true;
-          metaText = `Live Photo (.JPG) • ${(finalBlob.size / 1024).toFixed(1)} KB • ${(timelineBitmaps.length / state.targetFps).toFixed(1)}s`;
+
+          // Jika container MP4 didukung MediaRecorder browser, sematkan ke dalam .JPG Android Motion Photo
+          if ((liveClipBlob.type || '').includes('mp4')) {
+            const mp4Bytes = new Uint8Array(await liveClipBlob.arrayBuffer());
+            finalBlob = buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, 1_400_000);
+          }
+
+          metaText = `Live Photo • ${(finalBlob.size / 1024).toFixed(1)} KB`;
         }
       }
 
@@ -1198,12 +1177,13 @@
       dom.thumbTypeBadge.textContent = isMotion ? 'LIVE' : (state.cameraMode === 'portrait' ? 'PT' : 'JPG');
       openPreviewModal(state.lastResult);
     } finally {
-      if (peakBitmap && typeof peakBitmap.close === 'function') {
-        try { peakBitmap.close(); } catch {}
-      }
       await setTorch(false);
       state.isCapturing = false;
       dom.btnShutter.classList.remove('capturing');
+      // Segera hidupkan kembali rolling buffer untuk jepretan berikutnya
+      if (state.liveEnabled && state.cameraMode !== 'video') {
+        startRollingLiveBuffer();
+      }
     }
   }
 
@@ -1258,6 +1238,7 @@
     vid.classList.add('playing');
     vid.play().catch(() => {});
     vid.onended = () => {
+      // Saat klip selesai tepat di kilatan flash, tampilkan foto puncak tajam di atasnya
       vid.classList.remove('playing');
     };
   }
@@ -1388,10 +1369,9 @@
       dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
       dom.recBufferBadge.textContent = state.liveEnabled ? 'LIVE' : 'FOTO';
       if (state.liveEnabled) {
-        startRingBuffer();
+        startRollingLiveBuffer();
       } else {
-        stopRingBuffer();
-        clearRingBuffer();
+        stopRollingLiveBuffer();
       }
     });
 
@@ -1403,8 +1383,7 @@
       dom.btnRatio.dataset.ratio = next;
       dom.ratioLabel.textContent = labels[next];
       dom.viewfinderStage.dataset.ratio = next;
-      clearRingBuffer();
-      if (state.liveEnabled) startRingBuffer();
+      if (state.liveEnabled) startRollingLiveBuffer();
     });
 
     dom.btnFlipCamera.addEventListener('click', async () => {
