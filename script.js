@@ -154,22 +154,19 @@
     return new Blob([bytes], { type: mime });
   }
 
-  function createCompactThumbnailDataUrl(sourceDataUrl) {
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        const maxW = 480;
-        const scale = Math.min(1, maxW / (img.width || maxW));
-        const c = document.createElement('canvas');
-        c.width = Math.max(1, Math.round(img.width * scale));
-        c.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = c.getContext('2d', { alpha: false });
-        ctx.drawImage(img, 0, 0, c.width, c.height);
-        resolve(c.toDataURL('image/jpeg', 0.82));
-      };
-      img.onerror = () => resolve(sourceDataUrl);
-      img.src = sourceDataUrl;
-    });
+  function createCompactThumbnailFromCanvas(sourceCanvas) {
+    try {
+      const maxW = 420;
+      const scale = Math.min(1, maxW / (sourceCanvas.width || maxW));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(sourceCanvas.width * scale));
+      c.height = Math.max(1, Math.round(sourceCanvas.height * scale));
+      const ctx = c.getContext('2d', { alpha: false });
+      ctx.drawImage(sourceCanvas, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.78);
+    } catch {
+      return '';
+    }
   }
 
   function openGalleryDbWithTimeout(timeoutMs = 1200) {
@@ -211,21 +208,28 @@
         localStorage.setItem(LS_GALLERY_KEY, JSON.stringify(serializable));
         return;
       } catch {
-        // Jika kuota localStorage penuh, buang entri terlama
         serializable.pop();
       }
     }
   }
 
   async function saveMediaToLocalGallery(record) {
-    record.compactThumbUrl = await createCompactThumbnailDataUrl(record.thumbDataUrl);
+    if (!record.compactThumbUrl) {
+      record.compactThumbUrl = createCompactThumbnailFromCanvas(dom.bufferCanvas) || record.thumbDataUrl;
+    }
     record.fileSize = record.blob ? record.blob.size : 0;
 
-    state.galleryItems.unshift(record);
+    // 1. Masukkan langsung ke state & UI secara sinkron
+    const existingIdx = state.galleryItems.findIndex((it) => it.id === record.id);
+    if (existingIdx >= 0) {
+      state.galleryItems[existingIdx] = record;
+    } else {
+      state.galleryItems.unshift(record);
+    }
     refreshGalleryCountersAndThumb();
     persistMetadataToLocalStorage();
 
-    // Simpan juga file penuh (Motion Photo / Video MP4) ke IndexedDB di latar belakang
+    // 2. Simpan file utuh (Motion Photo / Video MP4) ke IndexedDB
     try {
       const fileBuffer = record.blob ? await record.blob.arrayBuffer() : null;
       const mp4Buffer = record.mp4Blob ? await record.mp4Blob.arrayBuffer() : null;
@@ -1349,6 +1353,7 @@
       dom.bufferCanvas.height = vidSize.height;
       drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, false);
       const thumbDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.9);
+      const compactThumbUrl = createCompactThumbnailFromCanvas(dom.bufferCanvas) || thumbDataUrl;
 
       const fileName = `MyJepret_VID_${getStamp()}.${ext}`;
       const record = {
@@ -1357,6 +1362,7 @@
         fileName,
         blob,
         thumbDataUrl,
+        compactThumbUrl,
         mp4Blob: blob,
         isMotion: false,
         isPureVideo: true,
@@ -1425,51 +1431,69 @@
       if (!peakResult || !peakResult.dataUrl) return;
 
       const stillDataUrl = peakResult.dataUrl;
+      const compactThumbUrl = createCompactThumbnailFromCanvas(dom.bufferCanvas) || stillDataUrl;
       const stillJpegBytes = dataUrlToUint8Array(stillDataUrl);
       const prefix = state.cameraMode === 'portrait' ? 'MyJepret_PT' : 'MyJepret';
       const fileName = `${prefix}_${getStamp()}.jpg`;
+      const recordId = `img_${Date.now()}`;
 
       let finalBlob = new Blob([stillJpegBytes], { type: 'image/jpeg' });
       let mp4Blob = null;
       let isMotion = false;
       let metaText = `${state.cameraMode === 'portrait' ? 'Mode Potret' : 'Foto'} (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
 
-      const combinedBitmaps = [...state.preBuffer, ...state.postFrames];
-      if (state.liveEnabled && combinedBitmaps.length >= 16) {
-        const mp4Bytes = await encodeBitmapsToMp4(
-          combinedBitmaps,
-          size.width,
-          size.height,
-          state.liveFps,
-          isPortrait
-        );
-
-        if (mp4Bytes) {
-          const keyIndex = Math.min(combinedBitmaps.length - 1, state.preBuffer.length + peakResult.bestPostIdx);
-          const presentationTimestampUs = Math.round((keyIndex * 1_000_000) / state.liveFps);
-          const durationSec = (combinedBitmaps.length / state.liveFps).toFixed(1);
-
-          finalBlob = buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, presentationTimestampUs);
-          mp4Blob = new Blob([mp4Bytes], { type: 'video/mp4' });
-          isMotion = true;
-          metaText = `Live Photo (.JPG) • ${durationSec}s • ${size.width}×${size.height} • ${(finalBlob.size / 1024).toFixed(1)} KB`;
-        }
-      }
-
       const record = {
-        id: `img_${Date.now()}`,
+        id: recordId,
         createdAt: Date.now(),
         fileName,
         blob: finalBlob,
         thumbDataUrl: stillDataUrl,
-        mp4Blob,
-        isMotion,
+        compactThumbUrl,
+        mp4Blob: null,
+        isMotion: false,
         isPureVideo: false,
-        badgeText: isMotion ? 'LIVE' : (state.cameraMode === 'portrait' ? 'PT' : 'JPG'),
+        badgeText: state.cameraMode === 'portrait' ? 'PT' : 'JPG',
         metaText
       };
 
+      // Simpan foto ke galeri lokal SEGERA sebelum encoding Live Photo
       await saveMediaToLocalGallery(record);
+
+      // Kemas Live Photo (Motion Photo .JPG) secara aman agar kegagalan encoder tidak membatalkan simpan foto
+      const combinedBitmaps = [...state.preBuffer, ...state.postFrames];
+      if (state.liveEnabled && combinedBitmaps.length >= 16) {
+        try {
+          const mp4Bytes = await encodeBitmapsToMp4(
+            combinedBitmaps,
+            size.width,
+            size.height,
+            state.liveFps,
+            isPortrait
+          );
+
+          if (mp4Bytes) {
+            const keyIndex = Math.min(combinedBitmaps.length - 1, state.preBuffer.length + peakResult.bestPostIdx);
+            const presentationTimestampUs = Math.round((keyIndex * 1_000_000) / state.liveFps);
+            const durationSec = (combinedBitmaps.length / state.liveFps).toFixed(1);
+
+            finalBlob = buildAndroidMotionPhotoJpg(stillJpegBytes, mp4Bytes, presentationTimestampUs);
+            mp4Blob = new Blob([mp4Bytes], { type: 'video/mp4' });
+            isMotion = true;
+            metaText = `Live Photo (.JPG) • ${durationSec}s • ${size.width}×${size.height} • ${(finalBlob.size / 1024).toFixed(1)} KB`;
+
+            record.blob = finalBlob;
+            record.mp4Blob = mp4Blob;
+            record.isMotion = true;
+            record.badgeText = 'LIVE';
+            record.metaText = metaText;
+
+            await saveMediaToLocalGallery(record);
+          }
+        } catch (encErr) {
+          console.warn('Live Photo encoder dilewati, foto tetap tersimpan:', encErr);
+        }
+      }
+
       openSingleItemPreview(record);
     } finally {
       state.isCollectingPost = false;
