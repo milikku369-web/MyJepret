@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + 3.0s Fluid Live Photo & Natural Flash
+   MyJepret — Mesin Kamera iPhone UI + Smart Luma-Trigger Flash & 3.0s Live
    ========================================================================== */
 
 (() => {
@@ -97,14 +97,15 @@
     videoTimerInterval: null,
     videoSeconds: 0,
 
-    // Live Photo ~3.0 Detik (36 frame pra-shutter + 36 frame saat/pasca-shutter @ 24fps)
+    // Live Photo ~3.0 Detik (Total 72 frame @ 24fps)
     liveRaf: null,
     lastSampleTs: 0,
-    preBuffer: [],       // Maks 36 ImageBitmap (~1.5 detik sebelum shutter)
-    postFrames: [],      // Maks 36 ImageBitmap (~1.5 detik saat flash & setelah shutter)
+    preBuffer: [],        // Maks 36 ImageBitmap (~1.5 detik sebelum shutter)
+    postFrames: [],       // Dinamis hingga total pre + post = 72 frame (~3.0 detik)
+    postTargetCount: 36,
     isCollectingPost: false,
     liveFps: 24,
-    peakFrameOffset: 15,
+    peakFrameOffset: 16,
 
     lastResult: null
   };
@@ -318,7 +319,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Kelipatan 16 & Helper Pemotongan Frame
+  // 2. Dimensi Kelipatan 16 & Sensor Kecerahan Cepat (Smart Luma-Watch)
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio) {
     if (state.cameraMode === 'video') return { width: 720, height: 1280 };
@@ -327,8 +328,10 @@
     return { width: 640, height: 848 };
   }
 
-  function computeMicroLumaScore(sourceCanvas) {
-    lumaCtx.drawImage(sourceCanvas, 0, 0, 32, 32);
+  function measureLiveViewfinderLuma() {
+    const vid = dom.viewfinder;
+    if (!vid || vid.readyState < 2 || !vid.videoWidth) return 0;
+    lumaCtx.drawImage(vid, 0, 0, 32, 32);
     const data = lumaCtx.getImageData(0, 0, 32, 32).data;
     let totalLuma = 0;
     let flareScore = 0;
@@ -336,8 +339,8 @@
     for (let i = 0; i < data.length; i += 4) {
       const y = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
       totalLuma += y;
-      if (y > 235) flareScore += (y - 235) * 9.0;
-      else if (y > 200) flareScore += (y - 200) * 3.0;
+      if (y > 235) flareScore += (y - 235) * 10.0;
+      else if (y > 195) flareScore += (y - 195) * 3.0;
     }
     return totalLuma / 1024 + flareScore / 128;
   }
@@ -427,7 +430,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Circular ImageBitmap Sampler (1.5s Pra-Shutter + 1.5s Pasca-Shutter = 3.0s)
+  // 4. Circular ImageBitmap Sampler (Total Selalu ~3.0 Detik = 72 Frame @ 24fps)
   // --------------------------------------------------------------------------
   function closeBitmaps(list) {
     for (const bmp of list) {
@@ -447,7 +450,7 @@
     stopLiveSampler();
     if (!state.liveEnabled || state.cameraMode === 'video') return;
 
-    const frameIntervalMs = 1000 / state.liveFps; // ~41.6ms untuk 24fps konstan
+    const frameIntervalMs = 1000 / state.liveFps;
     let busy = false;
 
     const tick = (now) => {
@@ -470,7 +473,7 @@
           }
 
           if (state.isCollectingPost) {
-            if (state.postFrames.length < 36) {
+            if (state.postFrames.length < state.postTargetCount) {
               state.postFrames.push(bmp);
             } else {
               bmp.close();
@@ -780,7 +783,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Ritme Flash Alami + Perekaman Pasca-Shutter (Total Live ~3.0 Detik)
+  // 6. Smart Luma-Trigger Flash (Anti-Meleset) + 3.0s Live Photo
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -796,12 +799,35 @@
   function snapFastStillDataUrl(isPortrait) {
     if (!drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, isPortrait)) return null;
     return {
-      dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.93),
-      luma: computeMicroLumaScore(dom.bufferCanvas)
+      dataUrl: dom.bufferCanvas.toDataURL('image/jpeg', 0.94),
+      luma: measureLiveViewfinderLuma()
     };
   }
 
-  async function runFlashAndCaptureSequence() {
+  /**
+   * Menunggu sampai cahaya LED fisik benar-benar terdeteksi naik di sensor kamera
+   * (mengatasi latensi driver HAL kamera Samsung yang kadang butuh 250-420ms).
+   */
+  async function waitForConfirmedFlashPeak(baselineLuma, minWaitMs = 240, maxWaitMs = 540) {
+    const start = performance.now();
+    let bestLuma = 0;
+
+    while (performance.now() - start < maxWaitMs) {
+      await sleep(25);
+      const elapsed = performance.now() - start;
+      const curLuma = measureLiveViewfinderLuma();
+      if (curLuma > bestLuma) bestLuma = curLuma;
+
+      // Jika sudah melewati batas minimum dan terlihat lonjakan cahaya flash yang nyata
+      if (elapsed >= minWaitMs && curLuma > baselineLuma + 14) {
+        // Beri 55ms ekstra agar LED menyala 100% stabil di puncaknya
+        await sleep(55);
+        return;
+      }
+    }
+  }
+
+  async function runFlashAndCaptureSequence(postDurationTargetMs) {
     const size = getAlignedCaptureSize(state.aspectRatio);
     dom.bufferCanvas.width = size.width;
     dom.bufferCanvas.height = size.height;
@@ -812,56 +838,75 @@
       !dom.btnFlash.disabled &&
       (state.facingMode === 'user' || state.supportsTorch);
 
+    const seqStart = performance.now();
+
     // 1. Tanpa Flash
     if (!canUseFlash) {
       state.peakFrameOffset = 2;
       const shot = snapFastStillDataUrl(isPortrait);
-      if (state.liveEnabled) await sleep(1450); // Genap ~3.0 detik total dengan preBuffer
+      if (state.liveEnabled) {
+        const remaining = Math.max(200, postDurationTargetMs - (performance.now() - seqStart));
+        await sleep(remaining);
+      }
       return shot ? shot.dataUrl : null;
     }
 
     // 2. Flash ON
     if (state.flashMode === 'on') {
+      const baseLuma = measureLiveViewfinderLuma();
       await setTorch(true);
-      await sleep(260);
+      await waitForConfirmedFlashPeak(baseLuma, 250, 520);
+
       state.peakFrameOffset = Math.max(1, state.postFrames.length);
-      const shot1 = snapFastStillDataUrl(isPortrait);
-      await sleep(55);
-      const shot2 = snapFastStillDataUrl(isPortrait);
-      await sleep(50);
+      const candidates = [];
+      for (let i = 0; i < 3; i++) {
+        const s = snapFastStillDataUrl(isPortrait);
+        if (s) candidates.push(s);
+        if (i < 2) await sleep(35);
+      }
+
       await setTorch(false);
-      if (state.liveEnabled) await sleep(1100);
-      if (shot1 && shot2) return shot2.luma >= shot1.luma ? shot2.dataUrl : shot1.dataUrl;
-      return (shot2 || shot1)?.dataUrl || null;
+      if (state.liveEnabled) {
+        const remaining = Math.max(200, postDurationTargetMs - (performance.now() - seqStart));
+        await sleep(remaining);
+      }
+      candidates.sort((a, b) => b.luma - a.luma);
+      return candidates[0] ? candidates[0].dataUrl : null;
     }
 
-    // 3. Flash KEDIP (Ritme Alami & Mantap: Kedip 200ms -> Jeda 240ms -> Main Flash 340ms)
+    // 3. Flash KEDIP (Pre-flash -> Jeda -> Main Flash dengan Smart Luma-Watch)
     await setTorch(true);
-    await sleep(200);
+    await sleep(210);
     await setTorch(false);
 
-    await sleep(240);
+    await sleep(230);
 
+    // Ukur kecerahan sesaat sebelum flash kedua menyala
+    const preMainLuma = measureLiveViewfinderLuma();
     await setTorch(true);
-    await sleep(240); // LED menyala terang penuh dan stabil di cermin
 
+    // Tunggu sampai LED fisik benar-benar menyala dan masuk ke sensor kamera
+    await waitForConfirmedFlashPeak(preMainLuma, 240, 540);
+
+    // Tangkap 3 sampel cepat tepat di puncak cahaya dan pilih yang paling terang & bersih
     state.peakFrameOffset = Math.max(1, state.postFrames.length);
-    const shotA = snapFastStillDataUrl(isPortrait);
-    await sleep(50);
-    const shotB = snapFastStillDataUrl(isPortrait);
-    await sleep(50);
+    const candidates = [];
+    for (let i = 0; i < 3; i++) {
+      const s = snapFastStillDataUrl(isPortrait);
+      if (s) candidates.push(s);
+      if (i < 2) await sleep(35);
+    }
 
     await setTorch(false);
 
-    // Rekam ~0.72 detik gerakan alami setelah flash mati supaya total klip genap ~3.0 detik
+    // Lengkapi sisa waktu pasca-shutter agar total durasi Live Photo genap ~3.0 detik
     if (state.liveEnabled) {
-      await sleep(720);
+      const remaining = Math.max(350, postDurationTargetMs - (performance.now() - seqStart));
+      await sleep(remaining);
     }
 
-    if (shotA && shotB) {
-      return shotB.luma >= shotA.luma ? shotB.dataUrl : shotA.dataUrl;
-    }
-    return (shotB || shotA)?.dataUrl || null;
+    candidates.sort((a, b) => b.luma - a.luma);
+    return candidates[0] ? candidates[0].dataUrl : null;
   }
 
   // --------------------------------------------------------------------------
@@ -1114,12 +1159,16 @@
     state.isCapturing = true;
     dom.btnShutter.classList.add('capturing');
 
-    // Mulai rekam frame pasca-shutter untuk melengkapi total durasi ~3.0 detik
+    // Hitung sisa frame agar total preBuffer + postFrames selalu genap 72 frame (~3.0 detik)
     closeBitmaps(state.postFrames);
+    const missingFromPre = Math.max(0, 36 - state.preBuffer.length);
+    state.postTargetCount = 36 + missingFromPre;
+    const postDurationTargetMs = Math.round((state.postTargetCount / state.liveFps) * 1000);
+
     state.isCollectingPost = state.liveEnabled;
 
     try {
-      const stillDataUrl = await runFlashAndCaptureSequence();
+      const stillDataUrl = await runFlashAndCaptureSequence(postDurationTargetMs);
       state.isCollectingPost = false;
       if (!stillDataUrl) return;
 
