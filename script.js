@@ -1,10 +1,12 @@
 /* ==========================================================================
    MyJepret — Mesin Kamera iPhone UI (POTRET • FOTO • VIDEO + Motion Photo)
-   Perbaikan Deteksi Lensa Utama (1x) vs Ultrawide (0.6x) Berbasis Hardware Torch
+   Perbaikan Permanen Lensa 1x (Utama) vs 0.6x (Ultrawide) via Sensor Max-Resolution & Cache
    ========================================================================== */
 
 (() => {
   'use strict';
+
+  const LENS_CACHE_KEY = 'myjepret_rear_lenses_v1';
 
   const dom = {
     retinaFlashOverlay: document.getElementById('retinaFlashOverlay'),
@@ -70,8 +72,8 @@
     supportsZoom: false,
     zoomRange: { min: 1, max: 4 },
 
-    cameraMode: 'photo', // 'portrait' | 'photo' | 'video'
-    flashMode: 'kedip',  // 'kedip' | 'on' | 'off'
+    cameraMode: 'photo',
+    flashMode: 'kedip',
     liveEnabled: true,
     aspectRatio: '3:4',
 
@@ -93,6 +95,28 @@
   const bufferCtx = dom.bufferCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
   const lumaCtx = dom.lumaCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // --------------------------------------------------------------------------
+  // 0. Muat / Simpan Pemetaan Lensa di localStorage
+  // --------------------------------------------------------------------------
+  function loadCachedLensIds() {
+    try {
+      const raw = localStorage.getItem(LENS_CACHE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.mainId) {
+        state.mainRearDeviceId = parsed.mainId;
+        state.ultrawideDeviceId = parsed.ultraId || null;
+        state.lensProbeDone = true;
+      }
+    } catch {}
+  }
+
+  function saveCachedLensIds(mainId, ultraId) {
+    try {
+      localStorage.setItem(LENS_CACHE_KEY, JSON.stringify({ mainId, ultraId }));
+    } catch {}
+  }
 
   // --------------------------------------------------------------------------
   // 1. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2)
@@ -238,9 +262,10 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Deteksi Lensa Utama (1x) vs Ultrawide (0.6x) Berbasis Hardware Torch
+  // 4. Probing Eksklusif Tiap Sensor Belakang (Menghindari Konflik Stream Android)
   // --------------------------------------------------------------------------
   function stopCurrentStream() {
+    stopRingBuffer();
     if (state.stream) {
       state.stream.getTracks().forEach((t) => {
         try { t.stop(); } catch {}
@@ -250,77 +275,76 @@
     }
   }
 
-  async function detectRearLensesAccurately() {
+  async function probeAllRearSensorsSafely() {
     if (state.lensProbeDone || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
     state.lensProbeDone = true;
 
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const videoInputs = devices.filter((d) => d.kind === 'videoinput');
-      if (videoInputs.length <= 1) return;
-
       const rearDevices = videoInputs.filter((d) => {
         const lbl = (d.label || '').toLowerCase();
         return !lbl.includes('front') && !lbl.includes('depan') && !lbl.includes('user');
       });
-      if (rearDevices.length === 0) return;
 
-      const activeId = state.videoTrack ? state.videoTrack.getSettings().deviceId : null;
-
-      // Kasus A: Lensa aktif saat ini SUDAH mendukung Torch -> berarti ini 100% Lensa Utama (1x)!
-      if (state.supportsTorch && activeId) {
-        state.mainRearDeviceId = activeId;
-        // Cari sensor belakang kedua yang bukan mainRearDeviceId sebagai Ultrawide (0.6x)
-        const otherRear = rearDevices.find((d) => d.deviceId !== activeId);
-        if (otherRear) state.ultrawideDeviceId = otherRear.deviceId;
+      if (rearDevices.length <= 1) {
+        if (rearDevices[0]) state.mainRearDeviceId = rearDevices[0].deviceId;
         return;
       }
 
-      // Kasus B: Lensa aktif saat ini TIDAK mendukung Torch -> berarti Android membuka Ultrawide / Macro!
-      if (!state.supportsTorch && activeId) {
-        state.ultrawideDeviceId = activeId;
-      }
+      // Wajib hentikan stream aktif sebentar agar Android Chrome mengizinkan membuka tiap sensor belakang
+      stopCurrentStream();
 
-      // Uji sensor belakang lainnya secara singkat untuk menemukan pemilik Torch (Lensa Utama 1x)
-      for (const dev of rearDevices) {
-        if (dev.deviceId === activeId) continue;
+      const probed = [];
+      for (let idx = 0; idx < rearDevices.length; idx++) {
+        const dev = rearDevices[idx];
         try {
-          const probeStream = await navigator.mediaDevices.getUserMedia({
+          const s = await navigator.mediaDevices.getUserMedia({
             video: { deviceId: { exact: dev.deviceId } },
             audio: false
           });
-          const probeTrack = probeStream.getVideoTracks()[0];
-          const caps = probeTrack && probeTrack.getCapabilities ? probeTrack.getCapabilities() : {};
+          const track = s.getVideoTracks()[0];
+          const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+          const maxW = caps.width && typeof caps.width.max === 'number' ? caps.width.max : 0;
+          const maxH = caps.height && typeof caps.height.max === 'number' ? caps.height.max : 0;
           const hasTorch = Boolean(caps.torch);
-          probeStream.getTracks().forEach((t) => t.stop());
+          const maxZoom = caps.zoom && typeof caps.zoom.max === 'number' ? caps.zoom.max : 1;
 
-          if (hasTorch) {
-            state.mainRearDeviceId = dev.deviceId;
-            break;
-          } else if (!state.ultrawideDeviceId) {
-            state.ultrawideDeviceId = dev.deviceId;
-          }
+          s.getTracks().forEach((t) => t.stop());
+
+          probed.push({
+            deviceId: dev.deviceId,
+            label: dev.label || '',
+            index: idx,
+            maxPixels: maxW * maxH,
+            maxW,
+            hasTorch,
+            maxZoom
+          });
         } catch {}
       }
 
-      // Fallback berdasarkan label jika browser menyembunyikan capabilities saat probing
-      if (!state.mainRearDeviceId) {
-        const byLabelMain = rearDevices.find((d) => /camera2\s*0|back\s*0/i.test(d.label));
-        state.mainRearDeviceId = byLabelMain ? byLabelMain.deviceId : rearDevices[0].deviceId;
-      }
-      if (!state.ultrawideDeviceId && rearDevices.length > 1) {
-        const byLabelUltra = rearDevices.find((d) => d.deviceId !== state.mainRearDeviceId);
-        if (byLabelUltra) state.ultrawideDeviceId = byLabelUltra.deviceId;
-      }
+      if (probed.length > 0) {
+        // Urutkan sensor berdasarkan resolusi fisik maksimum (sensor utama 1x = 50MP / resolusi tertinggi,
+        // sedangkan ultrawide 0.6x = 8MP / resolusi lebih rendah dan biasanya berada di indeks ke-2)
+        const byResolution = [...probed].sort((a, b) => {
+          if (b.maxPixels !== a.maxPixels) return b.maxPixels - a.maxPixels;
+          return a.index - b.index;
+        });
 
-      // Jika user sedang di mode 1x tetapi kamera masih membuka lensa tanpa torch, pindah ke mainRearDeviceId
-      if (
-        state.facingMode === 'environment' &&
-        state.activeLensMode === '1.0' &&
-        state.mainRearDeviceId &&
-        activeId !== state.mainRearDeviceId
-      ) {
-        await startCamera({ deviceId: state.mainRearDeviceId, lensMode: '1.0' });
+        const mainSensor = byResolution[0];
+        // Sensor kedua yang bukan lensa utama (dan bukan makro beresolusi sangat kecil < 3MP jika ada 3 kamera)
+        const nonMainSensors = byResolution.filter((p) => p.deviceId !== mainSensor.deviceId);
+        let ultraSensor = nonMainSensors.find((p) => /camera2\s*2|ultra/i.test(p.label)) || nonMainSensors[0] || null;
+
+        // Jika ada 3 kamera belakang (Utama 50MP, Ultrawide 8MP, Makro 2MP), pilih yang resolusinya menengah (Ultrawide)
+        if (nonMainSensors.length >= 2) {
+          ultraSensor = nonMainSensors[0];
+        }
+
+        state.mainRearDeviceId = mainSensor.deviceId;
+        state.ultrawideDeviceId = ultraSensor ? ultraSensor.deviceId : null;
+        saveCachedLensIds(state.mainRearDeviceId, state.ultrawideDeviceId);
       }
     } catch {}
   }
@@ -328,14 +352,42 @@
   async function startCamera({ deviceId = null, lensMode = null } = {}) {
     if (lensMode) state.activeLensMode = lensMode;
     dom.cameraFallback.classList.add('hidden');
+
+    // Jika baru pertama kali membuka kamera belakang & belum ada cache lensa, jalankan probing sekali
+    if (state.facingMode === 'environment' && !state.lensProbeDone && !deviceId) {
+      // Minta izin kamera awal singkat bila label belum terbuka
+      try {
+        const initStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment' },
+          audio: false
+        });
+        initStream.getTracks().forEach((t) => t.stop());
+      } catch {
+        dom.fallbackMessage.textContent = 'Kamera belum diizinkan atau sedang dipakai aplikasi lain.';
+        dom.cameraFallback.classList.remove('hidden');
+        return false;
+      }
+      await probeAllRearSensorsSafely();
+    }
+
     stopCurrentStream();
+
+    // Tentukan deviceId target secara eksplisit
+    let targetDeviceId = deviceId;
+    if (!targetDeviceId && state.facingMode === 'environment') {
+      if (state.activeLensMode === '0.6' && state.ultrawideDeviceId) {
+        targetDeviceId = state.ultrawideDeviceId;
+      } else if (state.mainRearDeviceId) {
+        targetDeviceId = state.mainRearDeviceId;
+      }
+    }
 
     const baseConstraints = {
       width: { ideal: 1280 },
       height: { ideal: 960 }
     };
-    if (deviceId) {
-      baseConstraints.deviceId = { exact: deviceId };
+    if (targetDeviceId) {
+      baseConstraints.deviceId = { exact: targetDeviceId };
     } else {
       baseConstraints.facingMode = { ideal: state.facingMode };
     }
@@ -344,7 +396,7 @@
     try {
       stream = await Promise.race([
         navigator.mediaDevices.getUserMedia({ video: baseConstraints, audio: false }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 1600))
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), 1800))
       ]);
     } catch {
       try {
@@ -382,10 +434,6 @@
 
     state.ringBuffer = [];
     startRingBuffer();
-
-    if (state.facingMode === 'environment' && !state.lensProbeDone) {
-      setTimeout(detectRearLensesAccurately, 300);
-    }
     return true;
   }
 
@@ -394,8 +442,8 @@
     const targetZoom = parseFloat(mode);
 
     if (state.supportsZoom) {
-      // Jika lensa fisik terpisah dipakai untuk 0.6x, pertahankan zoom optik 1.0 pada sensor ultrawide
-      const desiredHardwareZoom = (mode === '0.6' && state.ultrawideDeviceId) ? 1.0 : targetZoom;
+      // Pada sensor fisik terpisah (0.6x ultrawide), gunakan zoom 1.0 bawaan sensor tersebut
+      const desiredHardwareZoom = mode === '0.6' && state.ultrawideDeviceId ? 1.0 : targetZoom;
       const clamped = Math.max(state.zoomRange.min, Math.min(state.zoomRange.max, desiredHardwareZoom));
       try {
         await state.videoTrack.applyConstraints({ advanced: [{ zoom: clamped }] });
@@ -916,11 +964,10 @@
       if (state.liveEnabled) startRingBuffer();
     });
 
-    // Tombol 0.6x -> Pindah ke Ultrawide (sensor tanpa torch)
+    // Tombol 0.6x -> Ultrawide
     dom.btnLens06.addEventListener('click', async () => {
       if (state.facingMode !== 'environment') return;
-      const activeId = state.videoTrack ? state.videoTrack.getSettings().deviceId : null;
-      if (state.ultrawideDeviceId && activeId !== state.ultrawideDeviceId) {
+      if (state.ultrawideDeviceId) {
         await startCamera({ deviceId: state.ultrawideDeviceId, lensMode: '0.6' });
       } else {
         state.activeLensMode = '0.6';
@@ -929,11 +976,10 @@
       }
     });
 
-    // Tombol 1x -> Pindah ke Lensa Utama (sensor pemilik LED torch)
+    // Tombol 1x -> Lensa Utama
     dom.btnLens10.addEventListener('click', async () => {
       if (state.facingMode !== 'environment') return;
-      const activeId = state.videoTrack ? state.videoTrack.getSettings().deviceId : null;
-      if (state.mainRearDeviceId && activeId !== state.mainRearDeviceId) {
+      if (state.mainRearDeviceId) {
         await startCamera({ deviceId: state.mainRearDeviceId, lensMode: '1.0' });
       } else {
         state.activeLensMode = '1.0';
@@ -942,7 +988,7 @@
       }
     });
 
-    // Tombol 2x -> Pastikan di Lensa Utama 1x lalu zoom 2x
+    // Tombol 2x -> Lensa Utama dengan Zoom 2x
     dom.btnLens20.addEventListener('click', async () => {
       if (state.facingMode !== 'environment') return;
       const activeId = state.videoTrack ? state.videoTrack.getSettings().deviceId : null;
@@ -982,7 +1028,13 @@
       }
     });
 
-    dom.btnRetryCamera.addEventListener('click', () => startCamera());
+    dom.btnRetryCamera.addEventListener('click', () => {
+      localStorage.removeItem(LENS_CACHE_KEY);
+      state.lensProbeDone = false;
+      state.mainRearDeviceId = null;
+      state.ultrawideDeviceId = null;
+      startCamera();
+    });
 
     dom.btnLastPhoto.addEventListener('click', () => {
       if (state.lastResult) openPreviewModal(state.lastResult);
@@ -1018,6 +1070,7 @@
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    loadCachedLensIds();
     switchCameraMode('photo');
     bindEvents();
     startCamera();
