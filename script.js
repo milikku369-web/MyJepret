@@ -123,8 +123,8 @@
     zoomTrayHideTimer: null,
 
     cameraMode: 'photo',
-    flashMode: 'auto', // 'off' | 'auto' | 'on' (mode 'on' menjalankan ritme kedip flash)
-    liveEnabled: true,
+    flashMode: 'off', // Default OFF, user bisa pilih off / auto / on (kedip)
+    liveEnabled: false, // Default OFF, user bisa aktifkan sendiri
     aspectRatio: '3:4',
     videoTargetFps: 30,
 
@@ -803,7 +803,7 @@
   function setFlashModeUI(newMode) {
     state.flashMode = newMode;
     dom.btnFlash.dataset.mode = newMode;
-    dom.btnFlash.innerHTML = FLASH_ICONS[newMode] || FLASH_ICONS.auto;
+    dom.btnFlash.innerHTML = FLASH_ICONS[newMode] || FLASH_ICONS.off;
     dom.flashOptBtns.forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.flashVal === newMode);
     });
@@ -1345,10 +1345,6 @@
       !dom.btnFlash.disabled &&
       (state.facingMode === 'user' || state.supportsTorch);
 
-    // Evaluasi mode flash:
-    // - 'off'  -> tidak menyala
-    // - 'auto' -> cek kecerahan scene (gelap < 88 luma = nyala kedip, terang = mati)
-    // - 'on'   -> langsung nyala memakai ritme kedip yang sudah dikunci
     let shouldTriggerFlash = false;
     if (hardwareCapable && state.flashMode !== 'off') {
       if (state.flashMode === 'on') {
@@ -1359,7 +1355,7 @@
       }
     }
 
-    // 1. Mulai perekaman hardware mulus jika mode LIVE aktif
+    // 1. Mulai perekaman hardware mulus jika mode LIVE diaktifkan user
     const liveRecorder = state.liveEnabled ? startHardwareLiveClipRecorder() : null;
     const liveStartTs = performance.now();
     let bestScore = -1;
@@ -1761,7 +1757,11 @@
     dom.btnLiveToggle.addEventListener('click', () => {
       state.liveEnabled = !state.liveEnabled;
       dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
-      dom.recBufferBadge.textContent = state.liveEnabled ? 'LIVE' : 'FOTO';
+      if (state.liveEnabled) {
+        dom.recBufferBadge.textContent = 'LIVE';
+      } else {
+        dom.recBufferBadge.textContent = state.cameraMode === 'portrait' ? 'POTRET' : 'FOTO';
+      }
     });
 
     dom.btnRatio.addEventListener('click', () => {
@@ -1873,7 +1873,8 @@
   document.addEventListener('DOMContentLoaded', async () => {
     loadSavedLensProfile();
     await loadAllMediaFromLocalGallery();
-    setFlashModeUI('auto');
+    setFlashModeUI('off');
+    dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
     switchCameraMode('photo');
     bindEvents();
     startCamera({ targetZoom: 1.0 });
