@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — iPhone Camera Style UI + Smooth Lens Morph & Zoom Dial
+   MyJepret — iPhone Camera Style UI + Smooth Lens Morph, Zoom Dial & Smart Flash
    ========================================================================== */
 
 :root {
@@ -87,7 +87,7 @@ body {
   padding: 6px 8px;
   border-radius: 999px;
   cursor: pointer;
-  transition: color 0.16s ease, transform 0.12s ease;
+  transition: color 0.16s ease, opacity 0.18s ease, transform 0.12s ease;
 }
 
 .ios-icon-btn:active {
@@ -96,6 +96,12 @@ body {
 
 .ios-icon-btn.active {
   color: var(--ios-yellow);
+}
+
+.ios-icon-btn.disabled-lens {
+  opacity: 0.34;
+  pointer-events: none;
+  color: rgba(255, 255, 255, 0.55) !important;
 }
 
 .ios-tiny-tag {
@@ -190,7 +196,6 @@ body {
   opacity: 1;
   transform-origin: center center;
   will-change: transform;
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Jembatan Animasi Perpindahan Lensa Fisik (0.6x <-> 1x) */
