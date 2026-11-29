@@ -31,15 +31,28 @@
         <span id="flashLabel" class="ios-tiny-tag">KEDIP</span>
       </button>
 
+      <!-- Timer Video Merah ala iOS (Khusus Mode VIDEO) -->
       <div id="videoTimerPill" class="ios-timer-pill hidden">
         <span class="rec-dot"></span>
         <span id="videoTimerText">00:00</span>
       </div>
 
+      <!-- Tombol Stabilizer Giroskop (Khusus Mode VIDEO) -->
+      <button id="btnGyroStabilizer" class="ios-pill-chip hidden" type="button" aria-label="Stabilizer Video">
+        <span id="gyroLabel">STABIL OFF</span>
+      </button>
+
+      <!-- Tombol Switch FPS 30 / 60 ala iPhone (Khusus Mode VIDEO) -->
+      <button id="btnVideoFps" class="ios-pill-chip gold hidden" type="button" data-fps="30" aria-label="Frame Rate Video">
+        <span id="videoFpsLabel">HD • 30</span>
+      </button>
+
+      <!-- Tombol Rasio Aspek (Mode FOTO & POTRET) -->
       <button id="btnRatio" class="ios-pill-chip" type="button" data-ratio="3:4" aria-label="Rasio Aspek">
         <span id="ratioLabel">4:3</span>
       </button>
 
+      <!-- Tombol Live Photo (Mode FOTO & POTRET) -->
       <button id="btnLiveToggle" class="ios-icon-btn active" type="button" aria-label="Live Photo">
         <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8">
           <circle cx="12" cy="12" r="3.2" />
@@ -78,7 +91,7 @@
         CAHAYA ALAMI
       </div>
 
-      <!-- Slider Pengukur Zoom Halus ala iPhone (Muncul saat Pinch / Geser Lensa) -->
+      <!-- Slider Pengukur Zoom Halus ala iPhone -->
       <div id="zoomSliderTray" class="ios-zoom-slider-tray hidden" aria-label="Pengatur Zoom">
         <div class="zoom-readout"><span id="zoomSliderValue">1.0</span>x</div>
         <input id="zoomRangeInput" type="range" min="0.6" max="5.0" step="0.1" value="1.0" />
@@ -147,7 +160,7 @@
 
     <div id="previewMediaBox" class="preview-media-box">
       <img id="previewStillImg" alt="Hasil Foto" />
-      <video id="previewLiveVideo" playsinline muted loop></video>
+      <video id="previewLiveVideo" playsinline loop></video>
       <div id="previewHintText" class="preview-hint">Tekan &amp; tahan foto untuk memutar Live Photo</div>
     </div>
 
@@ -163,6 +176,7 @@
 
   <!-- Offscreen Canvases -->
   <canvas id="bufferCanvas" class="hidden" aria-hidden="true"></canvas>
+  <canvas id="videoRecordCanvas" class="hidden" aria-hidden="true"></canvas>
   <canvas id="lumaCanvas" width="32" height="32" class="hidden" aria-hidden="true"></canvas>
 
   <script src="script.js"></script>
