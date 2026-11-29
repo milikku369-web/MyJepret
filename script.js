@@ -44,6 +44,7 @@
     viewfinderStage: document.getElementById('viewfinderStage'),
     viewfinder: document.getElementById('viewfinder'),
     lensTransitionCanvas: document.getElementById('lensTransitionCanvas'),
+    modeBlurOverlay: document.getElementById('modeBlurOverlay'),
     cameraGridOverlay: document.getElementById('cameraGridOverlay'),
     portraitDepthOverlay: document.getElementById('portraitDepthOverlay'),
     focusRing: document.getElementById('focusRing'),
@@ -116,6 +117,7 @@
   const microEvalCtx = microEvalCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
   let audioCtx = null;
+  let modeBlurTimer = null;
 
   const state = {
     stream: null,
@@ -711,11 +713,29 @@
   }
 
   // --------------------------------------------------------------------------
-  // 1. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2)
+  // 1. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2) + Blur Transisi
   // --------------------------------------------------------------------------
-  async function switchCameraMode(mode) {
+  function triggerModeBlurTransition() {
+    if (modeBlurTimer) {
+      clearTimeout(modeBlurTimer);
+      modeBlurTimer = null;
+    }
+    if (dom.modeBlurOverlay) dom.modeBlurOverlay.classList.add('active');
+    if (dom.viewfinder) dom.viewfinder.classList.add('mode-blur-active');
+
+    modeBlurTimer = setTimeout(() => {
+      if (dom.modeBlurOverlay) dom.modeBlurOverlay.classList.remove('active');
+      if (dom.viewfinder) dom.viewfinder.classList.remove('mode-blur-active');
+      modeBlurTimer = null;
+    }, 240);
+  }
+
+  async function switchCameraMode(mode, { animateBlur = true } = {}) {
     if (state.isRecordingVideo || state.isCapturing) return;
     const prevMode = state.cameraMode;
+    if (animateBlur && prevMode !== mode) {
+      triggerModeBlurTransition();
+    }
     state.cameraMode = mode;
 
     const indexMap = { portrait: 0, photo: 1, video: 2 };
@@ -1421,6 +1441,7 @@
 
     state.isRecordingVideo = true;
     state.videoSeconds = 0;
+    if (dom.cameraShell) dom.cameraShell.dataset.recording = 'true';
     dom.btnShutter.classList.add('recording');
     dom.videoTimerPill.classList.add('recording');
     dom.videoTimerText.textContent = '00:00';
@@ -1440,6 +1461,7 @@
     triggerHaptic([14, 40, 14]);
     playShutterAudioEffect('video-stop');
     state.isRecordingVideo = false;
+    if (dom.cameraShell) dom.cameraShell.dataset.recording = 'false';
     clearInterval(state.videoTimerInterval);
     dom.btnShutter.classList.remove('recording');
     dom.videoTimerPill.classList.remove('recording');
@@ -1765,6 +1787,7 @@
   function bindEvents() {
     dom.modeItems.forEach((item) => {
       item.addEventListener('click', () => {
+        if (state.isRecordingVideo) return;
         if (item.dataset.mode !== state.cameraMode) triggerHaptic(10);
         switchCameraMode(item.dataset.mode);
       });
@@ -1811,6 +1834,7 @@
         if (e.touches.length === 0) wasPinching = false;
         return;
       }
+      if (state.isRecordingVideo) return;
       if (!e.changedTouches || e.changedTouches.length !== 1) return;
       const dx = e.changedTouches[0].clientX - touchStartX;
       if (Math.abs(dx) < 46) return;
@@ -1831,6 +1855,7 @@
       if (e.touches.length === 1) modeTouchX = e.touches[0].clientX;
     }, { passive: true });
     dom.modeCarousel.addEventListener('touchend', (e) => {
+      if (state.isRecordingVideo) return;
       if (e.changedTouches.length !== 1) return;
       const dx = e.changedTouches[0].clientX - modeTouchX;
       if (Math.abs(dx) < 36) return;
@@ -2004,6 +2029,7 @@
     });
 
     dom.btnLastPhoto.addEventListener('click', () => {
+      if (state.isRecordingVideo) return;
       triggerHaptic(10);
       dom.previewModal.classList.remove('hidden');
       switchPreviewTab('gallery');
@@ -2074,7 +2100,7 @@
     await loadAllMediaFromLocalGallery();
     setFlashModeUI('off');
     dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
-    switchCameraMode('photo');
+    switchCameraMode('photo', { animateBlur: false });
     bindEvents();
     startCamera({ targetZoom: 1.0 });
   });
