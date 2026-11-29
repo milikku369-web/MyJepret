@@ -14,7 +14,7 @@
   <div id="retinaFlashOverlay" class="retina-flash-overlay" aria-hidden="true"></div>
 
   <div class="ios-camera-shell">
-    <!-- Top Bar Bulat Minimalis (Default: Flash OFF & Live OFF) -->
+    <!-- Top Bar Bulat Minimalis (Kanan: Rasio • Foto Live • Pengaturan) -->
     <header class="ios-top-bar">
       <button id="btnFlash" class="ios-circle-btn" type="button" data-mode="off" aria-label="Mode Flash">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
@@ -44,6 +44,13 @@
             <circle cx="12" cy="12" r="9.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.2 2.2"/>
           </svg>
         </button>
+
+        <button id="btnSettings" class="ios-circle-btn" type="button" aria-label="Pengaturan Kamera">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
       </div>
     </header>
 
@@ -51,6 +58,9 @@
     <main id="viewfinderStage" class="ios-viewfinder-stage" data-ratio="3:4" data-camera-mode="photo">
       <video id="viewfinder" autoplay playsinline muted></video>
       <canvas id="lensTransitionCanvas" class="lens-transition-canvas" aria-hidden="true"></canvas>
+      <div id="cameraGridOverlay" class="camera-grid-overlay hidden" aria-hidden="true">
+        <span></span><span></span><span></span><span></span>
+      </div>
       <div id="portraitDepthOverlay" class="portrait-depth-overlay hidden" aria-hidden="true"></div>
       <div id="focusRing" class="ios-focus-ring" aria-hidden="true"></div>
 
@@ -145,6 +155,51 @@
       </div>
     </footer>
   </div>
+
+  <!-- Modal Pengaturan Kamera -->
+  <section id="settingsModal" class="settings-modal hidden" aria-modal="true" role="dialog" aria-label="Pengaturan Kamera">
+    <div class="settings-sheet">
+      <div class="settings-header">
+        <span class="settings-title">Pengaturan</span>
+        <button id="btnCloseSettings" class="preview-close-btn" type="button" aria-label="Tutup Pengaturan">✕</button>
+      </div>
+
+      <div id="settingsBody" class="settings-body">
+        <label class="settings-row" for="toggleHaptic">
+          <div class="settings-row-text">
+            <span class="settings-row-title">Umpan Balik Getaran</span>
+            <span class="settings-row-desc">Getaran halus saat menekan tombol kamera</span>
+          </div>
+          <span class="ios-switch">
+            <input id="toggleHaptic" type="checkbox" checked />
+            <span class="ios-switch-slider"></span>
+          </span>
+        </label>
+
+        <label class="settings-row" for="toggleShutterSound">
+          <div class="settings-row-text">
+            <span class="settings-row-title">Suara Shutter</span>
+            <span class="settings-row-desc">Bunyi rana saat mengambil foto atau merekam</span>
+          </div>
+          <span class="ios-switch">
+            <input id="toggleShutterSound" type="checkbox" checked />
+            <span class="ios-switch-slider"></span>
+          </span>
+        </label>
+
+        <label class="settings-row" for="toggleGrid">
+          <div class="settings-row-text">
+            <span class="settings-row-title">Garis Kisi / Grid</span>
+            <span class="settings-row-desc">Tampilkan panduan komposisi 3×3 di layar</span>
+          </div>
+          <span class="ios-switch">
+            <input id="toggleGrid" type="checkbox" />
+            <span class="ios-switch-slider"></span>
+          </span>
+        </label>
+      </div>
+    </div>
+  </section>
 
   <!-- Modal Pratinjau & Galeri Lokal -->
   <section id="previewModal" class="preview-modal hidden" aria-modal="true" role="dialog">
