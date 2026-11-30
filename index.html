@@ -61,7 +61,7 @@
         </div>
         <div id="portraitDepthOverlay" class="portrait-depth-overlay hidden" aria-hidden="true"></div>
 
-        <!-- Cincin Fokus + Penggeser Cahaya Matahari -->
+        <!-- Cincin Fokus + Penggeser Cahaya Matahari + Tombol Kunci Gembok -->
         <div id="focusRing" class="ios-focus-ring" aria-hidden="true">
           <div class="focus-exposure-rail">
             <div class="focus-exposure-line focus-exposure-line-top"></div>
@@ -80,6 +80,19 @@
             </div>
             <div class="focus-exposure-line focus-exposure-line-bottom"></div>
           </div>
+
+          <button id="btnFocusLockToggle" class="focus-lock-btn" type="button" aria-pressed="false" aria-label="Kunci Fokus dan Cahaya">
+            <!-- Ikon Gembok Terbuka -->
+            <svg class="lock-icon-open" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="11" width="16" height="10" rx="2.5"/>
+              <path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>
+            </svg>
+            <!-- Ikon Gembok Terkunci -->
+            <svg class="lock-icon-closed" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="11" width="16" height="10" rx="2.5" fill="currentColor" fill-opacity="0.22"/>
+              <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+            </svg>
+          </button>
         </div>
 
         <!-- Indikator Lensa & Mode -->
@@ -90,7 +103,11 @@
 
         <!-- Badge Kunci Fokus & Cahaya (AE/AF Lock) -->
         <div id="aeAfLockBadge" class="ae-af-lock-badge hidden" aria-live="polite">
-          KUNCI AE/AF
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="11" width="16" height="10" rx="2.5"/>
+            <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+          </svg>
+          <span>KUNCI AE/AF</span>
         </div>
 
         <div id="portraitLightingBadge" class="portrait-lighting-badge hidden">
