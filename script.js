@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Zero-Copy 9:16 Video & Hardware Live Photo
+   MyJepret — Mesin Kamera iPhone UI + Zero-Copy 9:16 Video & Mirror Selfie Toggle
    ========================================================================== */
 
 (() => {
@@ -79,6 +79,7 @@
 
     settingsModal: document.getElementById('settingsModal'),
     btnCloseSettings: document.getElementById('btnCloseSettings'),
+    toggleMirrorSelfie: document.getElementById('toggleMirrorSelfie'),
     toggleHaptic: document.getElementById('toggleHaptic'),
     toggleShutterSound: document.getElementById('toggleShutterSound'),
     toggleGrid: document.getElementById('toggleGrid'),
@@ -143,7 +144,9 @@
     aspectRatio: '3:4',
     videoTargetFps: 30,
 
+    // Pengaturan Kamera
     settings: {
+      mirrorSelfie: true,
       haptic: true,
       shutterSound: true,
       grid: false
@@ -172,13 +175,14 @@
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // --------------------------------------------------------------------------
-  // 0A. Pengaturan Kamera: Haptic Feedback, Suara Shutter & Garis Kisi (Grid)
+  // 0A. Pengaturan Kamera: Simpan Selfie Dipratinjau, Getaran, Suara & Grid
   // --------------------------------------------------------------------------
   function loadCameraSettings() {
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
+        if (typeof parsed.mirrorSelfie === 'boolean') state.settings.mirrorSelfie = parsed.mirrorSelfie;
         if (typeof parsed.haptic === 'boolean') state.settings.haptic = parsed.haptic;
         if (typeof parsed.shutterSound === 'boolean') state.settings.shutterSound = parsed.shutterSound;
         if (typeof parsed.grid === 'boolean') state.settings.grid = parsed.grid;
@@ -195,6 +199,7 @@
   }
 
   function syncCameraSettingsUI() {
+    if (dom.toggleMirrorSelfie) dom.toggleMirrorSelfie.checked = state.settings.mirrorSelfie;
     if (dom.toggleHaptic) dom.toggleHaptic.checked = state.settings.haptic;
     if (dom.toggleShutterSound) dom.toggleShutterSound.checked = state.settings.shutterSound;
     if (dom.toggleGrid) dom.toggleGrid.checked = state.settings.grid;
@@ -867,7 +872,8 @@
     targetCtx.save();
     targetCtx.imageSmoothingEnabled = true;
     targetCtx.imageSmoothingQuality = 'high';
-    if (state.facingMode === 'user') {
+    // Terapkan efek cermin pada kamera depan hanya jika "Simpan Selfie Sebagai Dipratinjau" aktif
+    if (state.facingMode === 'user' && state.settings.mirrorSelfie) {
       targetCtx.translate(tw, 0);
       targetCtx.scale(-1, 1);
     }
@@ -1362,8 +1368,7 @@
   }
 
   function buildLightweight9x16VideoTrack() {
-    // Jalur 1: Hardware Zero-Copy Crop via WebCodecs Insertable Streams (Chrome Android)
-    // Memotong frame ke 9:16 langsung di GPU tanpa copy ke CPU Canvas sama sekali
+    // Jalur 1: Hardware Zero-Copy Crop via WebCodecs Insertable Streams (Kamera Belakang)
     if (
       typeof window.MediaStreamTrackProcessor === 'function' &&
       typeof window.MediaStreamTrackGenerator === 'function' &&
@@ -1418,7 +1423,7 @@
       } catch {}
     }
 
-    // Jalur 2: Fallback Kanvas Cerdas (Render hanya tepat saat sensor mengirim frame baru)
+    // Jalur 2: Kanvas Cerdas (Mengikuti opsi "Simpan Selfie Sebagai Dipratinjau" & Smart Frame Sync)
     const vidSize = getAlignedCaptureSize('9:16');
     const recCanvas = dom.videoRecordCanvas;
     recCanvas.width = vidSize.width;
@@ -1568,7 +1573,6 @@
       dom.videoTimerText.textContent = `${mins}:${secs}`;
     }, 1000);
 
-    // Tanpa timeslice kecil agar encoder hardware berjalan mulus tanpa alokasi memori berulang
     state.mediaRecorder.start();
   }
 
@@ -2072,6 +2076,14 @@
         dom.settingsModal.classList.add('hidden');
       }
     });
+
+    if (dom.toggleMirrorSelfie) {
+      dom.toggleMirrorSelfie.addEventListener('change', (e) => {
+        state.settings.mirrorSelfie = Boolean(e.target.checked);
+        triggerHaptic(10);
+        saveCameraSettings();
+      });
+    }
 
     if (dom.toggleHaptic) {
       dom.toggleHaptic.addEventListener('change', (e) => {
