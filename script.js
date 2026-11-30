@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Zero-Copy 9:16 Video & Mirror Selfie Toggle
+   MyJepret — Mesin Kamera iPhone UI + Zero-Copy 9:16 Video & Sinkronisasi Live Selfie
    ========================================================================== */
 
 (() => {
@@ -872,7 +872,6 @@
     targetCtx.save();
     targetCtx.imageSmoothingEnabled = true;
     targetCtx.imageSmoothingQuality = 'high';
-    // Terapkan efek cermin pada kamera depan hanya jika "Simpan Selfie Sebagai Dipratinjau" aktif
     if (state.facingMode === 'user' && state.settings.mirrorSelfie) {
       targetCtx.translate(tw, 0);
       targetCtx.scale(-1, 1);
@@ -1217,7 +1216,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Hardware Live Photo Recorder & Ritme Kedip Flash
+  // 5. Live Photo Recorder (Sinkron Mirror/Rasio dengan Foto) & Ritme Flash
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -1246,8 +1245,55 @@
     return bestScoreSoFar;
   }
 
-  function startHardwareLiveClipRecorder() {
+  function startHardwareLiveClipRecorder(captureSize, isPortrait) {
     if (!state.stream || !window.MediaRecorder) return null;
+
+    // Jika kamera depan atau zoom digital aktif, rekam melalui kanvas ter-crop & ter-mirror
+    // agar klip Live Photo 100% sinkron dengan orientasi foto diam (tidak loncat terbalik)
+    const needsProcessedTrack = state.facingMode === 'user' || state.digitalCropZoom > 1.02 || isPortrait;
+    let targetStream = state.stream;
+    let cleanupProcessed = null;
+
+    if (needsProcessedTrack) {
+      const liveCanvas = document.createElement('canvas');
+      const scale = Math.min(1, 960 / Math.max(captureSize.width, captureSize.height));
+      liveCanvas.width = Math.max(2, Math.floor((captureSize.width * scale) / 2) * 2);
+      liveCanvas.height = Math.max(2, Math.floor((captureSize.height * scale) / 2) * 2);
+      const liveCtx = liveCanvas.getContext('2d', { alpha: false, desynchronized: true });
+
+      drawCroppedVideoFrame(liveCanvas, liveCtx, isPortrait);
+      const canvasStream = liveCanvas.captureStream(30);
+      let active = true;
+      let frameHandle = null;
+
+      const vid = dom.viewfinder;
+      if (typeof vid.requestVideoFrameCallback === 'function') {
+        const pump = () => {
+          if (!active) return;
+          drawCroppedVideoFrame(liveCanvas, liveCtx, isPortrait);
+          frameHandle = vid.requestVideoFrameCallback(pump);
+        };
+        frameHandle = vid.requestVideoFrameCallback(pump);
+      } else {
+        frameHandle = setInterval(() => {
+          if (active) drawCroppedVideoFrame(liveCanvas, liveCtx, isPortrait);
+        }, 33);
+      }
+
+      targetStream = canvasStream;
+      cleanupProcessed = () => {
+        active = false;
+        if (frameHandle !== null) {
+          if (typeof vid.cancelVideoFrameCallback === 'function') {
+            try { vid.cancelVideoFrameCallback(frameHandle); } catch {}
+          }
+          clearInterval(frameHandle);
+        }
+        canvasStream.getTracks().forEach((t) => {
+          try { t.stop(); } catch {}
+        });
+      };
+    }
 
     const mimeCandidates = [
       'video/mp4;codecs=avc1',
@@ -1262,8 +1308,9 @@
     try {
       const opts = { videoBitsPerSecond: 6_000_000 };
       if (mimeType) opts.mimeType = mimeType;
-      recorder = new MediaRecorder(state.stream, opts);
+      recorder = new MediaRecorder(targetStream, opts);
     } catch {
+      if (cleanupProcessed) cleanupProcessed();
       return null;
     }
 
@@ -1278,6 +1325,7 @@
       stopAndGetBlob: () =>
         new Promise((resolve) => {
           recorder.onstop = () => {
+            if (cleanupProcessed) cleanupProcessed();
             const durationMs = Math.max(400, performance.now() - startedAt);
             if (chunks.length === 0) {
               resolve(null);
@@ -1289,6 +1337,7 @@
           if (recorder.state !== 'inactive') {
             recorder.stop();
           } else {
+            if (cleanupProcessed) cleanupProcessed();
             resolve(null);
           }
         })
@@ -1368,7 +1417,6 @@
   }
 
   function buildLightweight9x16VideoTrack() {
-    // Jalur 1: Hardware Zero-Copy Crop via WebCodecs Insertable Streams (Kamera Belakang)
     if (
       typeof window.MediaStreamTrackProcessor === 'function' &&
       typeof window.MediaStreamTrackGenerator === 'function' &&
@@ -1423,7 +1471,6 @@
       } catch {}
     }
 
-    // Jalur 2: Kanvas Cerdas (Mengikuti opsi "Simpan Selfie Sebagai Dipratinjau" & Smart Frame Sync)
     const vidSize = getAlignedCaptureSize('9:16');
     const recCanvas = dom.videoRecordCanvas;
     recCanvas.width = vidSize.width;
@@ -1617,7 +1664,7 @@
       }
     }
 
-    const liveRecorder = state.liveEnabled ? startHardwareLiveClipRecorder() : null;
+    const liveRecorder = state.liveEnabled ? startHardwareLiveClipRecorder(size, isPortrait) : null;
     const liveStartTs = performance.now();
     let bestScore = -1;
     let peakOffsetMs = 600;
