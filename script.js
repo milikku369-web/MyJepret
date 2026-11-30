@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Zero-Copy 9:16 Video & Sinkronisasi Live Selfie
+   MyJepret — Mesin Kamera iPhone UI + Zero-Copy 9:16 Video & Sinkronisasi Live
    ========================================================================== */
 
 (() => {
@@ -34,8 +34,6 @@
     flashOptBtns: Array.from(document.querySelectorAll('.flash-opt-btn')),
     videoTimerPill: document.getElementById('videoTimerPill'),
     videoTimerText: document.getElementById('videoTimerText'),
-    btnVideoFps: document.getElementById('btnVideoFps'),
-    videoFpsLabel: document.getElementById('videoFpsLabel'),
     btnRatio: document.getElementById('btnRatio'),
     ratioLabel: document.getElementById('ratioLabel'),
     btnLiveToggle: document.getElementById('btnLiveToggle'),
@@ -142,7 +140,6 @@
     flashMode: 'off',
     liveEnabled: false,
     aspectRatio: '3:4',
-    videoTargetFps: 30,
 
     // Pengaturan Kamera
     settings: {
@@ -721,7 +718,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 1. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2) + Blur & Geser Carousel
+  // 1. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2) + Lurus Tengah Shutter
   // --------------------------------------------------------------------------
   function triggerModeBlurTransition() {
     if (modeBlurTimer) {
@@ -738,7 +735,21 @@
     }, 240);
   }
 
-  async function switchCameraMode(mode, { animateBlur = true } = {}) {
+  function centerActiveModeItem() {
+    if (!dom.modeCarousel || !dom.modeTrack) return;
+    const activeBtn =
+      dom.modeItems.find((b) => b.classList.contains('active')) || dom.modeItems[1];
+    if (!activeBtn) return;
+
+    const carouselCenter = dom.modeCarousel.clientWidth / 2;
+    const itemCenter = activeBtn.offsetLeft + activeBtn.offsetWidth / 2;
+    if (carouselCenter > 0 && itemCenter > 0) {
+      const shiftX = Math.round((carouselCenter - itemCenter) * 10) / 10;
+      dom.modeTrack.style.transform = `translate3d(${shiftX}px, 0, 0)`;
+    }
+  }
+
+  function switchCameraMode(mode, { animateBlur = true } = {}) {
     if (state.isRecordingVideo || state.isCapturing) return;
     const prevMode = state.cameraMode;
     if (animateBlur && prevMode !== mode) {
@@ -753,55 +764,38 @@
     dom.modeItems.forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === mode);
     });
+    centerActiveModeItem();
+    requestAnimationFrame(centerActiveModeItem);
 
     if (dom.cameraShell) dom.cameraShell.dataset.cameraMode = mode;
     dom.viewfinderStage.dataset.cameraMode = mode;
     dom.btnShutter.dataset.mode = mode;
 
+    // Pil durasi video selalu tersembunyi saat belum merekam
+    if (!state.isRecordingVideo) {
+      dom.videoTimerPill.classList.add('hidden');
+      dom.videoTimerPill.classList.remove('recording');
+    }
+
     if (mode === 'portrait') {
       dom.portraitDepthOverlay.classList.remove('hidden');
       dom.portraitLightingBadge.classList.remove('hidden');
-      dom.videoTimerPill.classList.add('hidden');
-      dom.btnVideoFps.classList.add('hidden');
       dom.btnRatio.classList.remove('hidden');
       dom.btnLiveToggle.classList.remove('hidden');
       dom.recBufferBadge.textContent = state.liveEnabled ? 'LIVE' : 'POTRET';
     } else if (mode === 'video') {
       dom.portraitDepthOverlay.classList.add('hidden');
       dom.portraitLightingBadge.classList.add('hidden');
-      dom.videoTimerPill.classList.remove('hidden');
       dom.videoTimerText.textContent = '00:00';
-      dom.btnVideoFps.classList.remove('hidden');
       dom.btnRatio.classList.add('hidden');
       dom.btnLiveToggle.classList.add('hidden');
-      dom.recBufferBadge.textContent = `FHD ${state.videoTargetFps}`;
+      dom.recBufferBadge.textContent = 'FHD';
     } else {
       dom.portraitDepthOverlay.classList.add('hidden');
       dom.portraitLightingBadge.classList.add('hidden');
-      dom.videoTimerPill.classList.add('hidden');
-      dom.btnVideoFps.classList.add('hidden');
       dom.btnRatio.classList.remove('hidden');
       dom.btnLiveToggle.classList.remove('hidden');
       dom.recBufferBadge.textContent = state.liveEnabled ? 'LIVE' : 'FOTO';
-    }
-
-    if ((mode === 'video' || prevMode === 'video') && state.videoTrack) {
-      await applyVideoFrameRateConstraint();
-    }
-  }
-
-  async function applyVideoFrameRateConstraint() {
-    if (!state.videoTrack || typeof state.videoTrack.applyConstraints !== 'function') return;
-    const desiredFps = state.cameraMode === 'video' ? state.videoTargetFps : 30;
-    try {
-      await state.videoTrack.applyConstraints({
-        frameRate: { ideal: desiredFps, max: desiredFps }
-      });
-    } catch {}
-
-    dom.videoFpsLabel.textContent = String(state.videoTargetFps);
-    if (state.cameraMode === 'video') {
-      dom.recBufferBadge.textContent = `FHD ${state.videoTargetFps}`;
     }
   }
 
@@ -986,11 +980,10 @@
 
     stopCurrentStream();
 
-    const desiredFps = state.cameraMode === 'video' ? state.videoTargetFps : 30;
     const baseConstraints = {
       width: { ideal: 1920 },
       height: { ideal: 1440 },
-      frameRate: { ideal: desiredFps, max: 60 }
+      frameRate: { ideal: 30, max: 60 }
     };
     if (chosenDeviceId) {
       baseConstraints.deviceId = { exact: chosenDeviceId };
@@ -1058,7 +1051,7 @@
     updateZoomUI(state.currentZoom);
     updateFlashButtonAvailability();
     if (state.cameraMode === 'video') {
-      dom.recBufferBadge.textContent = `FHD ${state.videoTargetFps}`;
+      dom.recBufferBadge.textContent = 'FHD';
     }
 
     return true;
@@ -1480,7 +1473,7 @@
     recCanvas.height = vidSize.height;
     drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
 
-    const canvasStream = recCanvas.captureStream(state.videoTargetFps);
+    const canvasStream = recCanvas.captureStream(30);
     const canvasTrack = canvasStream.getVideoTracks()[0];
     let active = true;
 
@@ -1493,10 +1486,9 @@
       };
       state.videoRenderHandle = vid.requestVideoFrameCallback(onNewSensorFrame);
     } else {
-      const intervalMs = Math.round(1000 / state.videoTargetFps);
       state.videoRenderHandle = setInterval(() => {
         if (active) drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
-      }, intervalMs);
+      }, 33);
     }
 
     return {
@@ -1548,11 +1540,10 @@
       'video/webm'
     ];
     const supportedMime = mimeCandidates.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
-    const targetBitrate = state.videoTargetFps === 60 ? 16_000_000 : 12_000_000;
 
     state.recordedChunks = [];
     try {
-      const options = { videoBitsPerSecond: targetBitrate };
+      const options = { videoBitsPerSecond: 12_000_000 };
       if (supportedMime) options.mimeType = supportedMime;
       state.mediaRecorder = new MediaRecorder(recordStream, options);
     } catch {
@@ -1613,8 +1604,9 @@
     state.videoSeconds = 0;
     if (dom.cameraShell) dom.cameraShell.dataset.recording = 'true';
     dom.btnShutter.classList.add('recording');
-    dom.videoTimerPill.classList.add('recording');
     dom.videoTimerText.textContent = '00:00';
+    dom.videoTimerPill.classList.remove('hidden');
+    dom.videoTimerPill.classList.add('recording');
 
     state.videoTimerInterval = setInterval(() => {
       state.videoSeconds += 1;
@@ -1635,6 +1627,7 @@
     clearInterval(state.videoTimerInterval);
     dom.btnShutter.classList.remove('recording');
     dom.videoTimerPill.classList.remove('recording');
+    dom.videoTimerPill.classList.add('hidden');
     if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
       state.mediaRecorder.stop();
     }
@@ -1961,13 +1954,10 @@
       });
     });
 
-    dom.btnVideoFps.addEventListener('click', async () => {
-      if (state.isRecordingVideo) return;
-      triggerHaptic(10);
-      state.videoTargetFps = state.videoTargetFps === 30 ? 60 : 30;
-      dom.btnVideoFps.dataset.fps = String(state.videoTargetFps);
-      await applyVideoFrameRateConstraint();
-    });
+    window.addEventListener('resize', centerActiveModeItem);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(centerActiveModeItem).catch(() => {});
+    }
 
     let touchStartX = 0;
     let initialPinchDist = 0;
