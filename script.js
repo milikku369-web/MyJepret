@@ -1216,7 +1216,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Live Photo Recorder (Sinkron Mirror/Rasio dengan Foto) & Ritme Flash
+  // 5. Live Photo Recorder (Sinkron Rasio/Mirror/Potret dengan Foto) & Ritme Flash
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -1248,9 +1248,12 @@
   function startHardwareLiveClipRecorder(captureSize, isPortrait) {
     if (!state.stream || !window.MediaRecorder) return null;
 
-    // Jika kamera depan atau zoom digital aktif, rekam melalui kanvas ter-crop & ter-mirror
-    // agar klip Live Photo 100% sinkron dengan orientasi foto diam (tidak loncat terbalik)
-    const needsProcessedTrack = state.facingMode === 'user' || state.digitalCropZoom > 1.02 || isPortrait;
+    // Pastikan klip Live selalu mengikuti rasio aspek (9:16, 1:1, 3:4), mirror selfie, zoom digital & vignette potret
+    const needsProcessedTrack =
+      state.aspectRatio !== '3:4' ||
+      state.facingMode === 'user' ||
+      state.digitalCropZoom > 1.02 ||
+      isPortrait;
     let targetStream = state.stream;
     let cleanupProcessed = null;
 
