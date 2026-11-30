@@ -14,7 +14,7 @@
   <div id="retinaFlashOverlay" class="retina-flash-overlay" aria-hidden="true"></div>
 
   <div id="cameraShell" class="ios-camera-shell" data-ratio="3:4" data-camera-mode="photo" data-recording="false">
-    <!-- Top Bar Bulat Minimalis (Timer Presisi Tengah • Kanan: Rasio/FPS • Live • Pengaturan) -->
+    <!-- Top Bar Bulat Minimalis (Timer Muncul Hanya Saat Merekam • Kanan: Rasio • Live • Pengaturan) -->
     <header class="ios-top-bar">
       <button id="btnFlash" class="ios-circle-btn" type="button" data-mode="off" aria-label="Mode Flash">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
@@ -29,10 +29,6 @@
       </div>
 
       <div class="ios-top-right">
-        <button id="btnVideoFps" class="ios-circle-btn hidden" type="button" data-fps="30" aria-label="FPS Video">
-          <span id="videoFpsLabel">30</span>
-        </button>
-
         <button id="btnRatio" class="ios-circle-btn" type="button" data-ratio="3:4" aria-label="Rasio Aspek">
           <span id="ratioLabel">4:3</span>
         </button>
@@ -48,7 +44,7 @@
         <button id="btnSettings" class="ios-circle-btn" type="button" aria-label="Pengaturan Kamera">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
         </button>
       </div>
@@ -122,7 +118,7 @@
         <button id="btnLens20" class="lens-dot-btn" type="button" data-zoom="2.0">2</button>
       </div>
 
-      <!-- Carousel Mode Geser Kiri-Kanan (Mode Aktif Selalu di Tengah) -->
+      <!-- Carousel Mode Geser Kiri-Kanan (Lurus Presisi di Tengah Atas Tombol Shutter) -->
       <div id="modeCarousel" class="ios-mode-carousel" role="tablist" aria-label="Mode Kamera">
         <div id="modeTrack" class="ios-mode-track" data-active-index="1">
           <button type="button" class="ios-mode-item" data-mode="portrait">POTRET</button>
