@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Video 9:16 Cropped & Hardware Live Photo
+   MyJepret — Mesin Kamera iPhone UI + Zero-Copy 9:16 Video & Hardware Live Photo
    ========================================================================== */
 
 (() => {
@@ -138,12 +138,11 @@
     zoomTrayHideTimer: null,
 
     cameraMode: 'photo',
-    flashMode: 'off', // Default OFF, user bisa pilih off / auto / on (kedip)
-    liveEnabled: false, // Default OFF, user bisa aktifkan sendiri
+    flashMode: 'off',
+    liveEnabled: false,
     aspectRatio: '3:4',
     videoTargetFps: 30,
 
-    // Pengaturan Kamera (Umpan balik getaran, Suara shutter, Garis kisi / grid)
     settings: {
       haptic: true,
       shutterSound: true,
@@ -155,12 +154,10 @@
     mediaRecorder: null,
     recordedChunks: [],
     videoTimerInterval: null,
-    videoRenderRaf: null,
-    videoRenderInterval: null,
-    videoCanvasStream: null,
+    videoRenderHandle: null,
+    videoStreamCleanup: null,
     videoSeconds: 0,
 
-    // State Galeri Lokal
     galleryItems: [],
     activeItem: null,
     activeVideoObjectUrl: null
@@ -168,7 +165,9 @@
 
   const bufferCtx = dom.bufferCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
   const transCtx = dom.lensTransitionCanvas.getContext('2d', { alpha: false });
-  const videoRecordCtx = dom.videoRecordCanvas ? dom.videoRecordCanvas.getContext('2d', { alpha: false }) : null;
+  const videoRecordCtx = dom.videoRecordCanvas
+    ? dom.videoRecordCanvas.getContext('2d', { alpha: false, desynchronized: true })
+    : null;
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -238,7 +237,6 @@
         return;
       }
 
-      // Bunyi rana kamera mekanis dua-tahap yang jernih
       const bufferSize = Math.floor(audioCtx.sampleRate * 0.055);
       const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
       const output = noiseBuffer.getChannelData(0);
@@ -1355,7 +1353,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Perekaman VIDEO Murni 9:16 (1080x1920) & Pengambilan FOTO / POTRET
+  // 6. Perekaman VIDEO Ringan (Hardware Zero-Copy 9:16 + Smart Frame Sync)
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -1363,21 +1361,105 @@
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
   }
 
-  function cleanupVideoCanvasPipeline() {
-    if (state.videoRenderRaf) {
-      cancelAnimationFrame(state.videoRenderRaf);
-      state.videoRenderRaf = null;
+  function buildLightweight9x16VideoTrack() {
+    // Jalur 1: Hardware Zero-Copy Crop via WebCodecs Insertable Streams (Chrome Android)
+    // Memotong frame ke 9:16 langsung di GPU tanpa copy ke CPU Canvas sama sekali
+    if (
+      typeof window.MediaStreamTrackProcessor === 'function' &&
+      typeof window.MediaStreamTrackGenerator === 'function' &&
+      state.facingMode === 'environment' &&
+      state.digitalCropZoom <= 1.02 &&
+      state.videoTrack
+    ) {
+      try {
+        const processor = new MediaStreamTrackProcessor({ track: state.videoTrack });
+        const generator = new MediaStreamTrackGenerator({ kind: 'video' });
+        const abortCtrl = new AbortController();
+
+        const transformer = new TransformStream({
+          transform(frame, controller) {
+            try {
+              const srcW = frame.displayWidth || frame.codedWidth;
+              const srcH = frame.displayHeight || frame.codedHeight;
+              const targetAspect = 9 / 16;
+              let cw = srcW;
+              let ch = srcH;
+              if (srcW / srcH > targetAspect) {
+                cw = Math.floor((srcH * targetAspect) / 2) * 2;
+              } else {
+                ch = Math.floor((srcW / targetAspect) / 2) * 2;
+              }
+              const cx = Math.floor((srcW - cw) / 4) * 2;
+              const cy = Math.floor((srcH - ch) / 4) * 2;
+
+              const cropped = new VideoFrame(frame, {
+                visibleRect: { x: cx, y: cy, width: cw, height: ch }
+              });
+              frame.close();
+              controller.enqueue(cropped);
+            } catch {
+              controller.enqueue(frame);
+            }
+          }
+        });
+
+        processor.readable
+          .pipeThrough(transformer, { signal: abortCtrl.signal })
+          .pipeTo(generator.writable, { signal: abortCtrl.signal })
+          .catch(() => {});
+
+        return {
+          track: generator,
+          cleanup: () => {
+            try { abortCtrl.abort(); } catch {}
+            try { generator.stop(); } catch {}
+          }
+        };
+      } catch {}
     }
-    if (state.videoRenderInterval) {
-      clearInterval(state.videoRenderInterval);
-      state.videoRenderInterval = null;
+
+    // Jalur 2: Fallback Kanvas Cerdas (Render hanya tepat saat sensor mengirim frame baru)
+    const vidSize = getAlignedCaptureSize('9:16');
+    const recCanvas = dom.videoRecordCanvas;
+    recCanvas.width = vidSize.width;
+    recCanvas.height = vidSize.height;
+    drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
+
+    const canvasStream = recCanvas.captureStream(state.videoTargetFps);
+    const canvasTrack = canvasStream.getVideoTracks()[0];
+    let active = true;
+
+    const vid = dom.viewfinder;
+    if (typeof vid.requestVideoFrameCallback === 'function') {
+      const onNewSensorFrame = () => {
+        if (!active) return;
+        drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
+        state.videoRenderHandle = vid.requestVideoFrameCallback(onNewSensorFrame);
+      };
+      state.videoRenderHandle = vid.requestVideoFrameCallback(onNewSensorFrame);
+    } else {
+      const intervalMs = Math.round(1000 / state.videoTargetFps);
+      state.videoRenderHandle = setInterval(() => {
+        if (active) drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
+      }, intervalMs);
     }
-    if (state.videoCanvasStream) {
-      state.videoCanvasStream.getTracks().forEach((t) => {
-        try { t.stop(); } catch {}
-      });
-      state.videoCanvasStream = null;
-    }
+
+    return {
+      track: canvasTrack,
+      cleanup: () => {
+        active = false;
+        if (state.videoRenderHandle !== null) {
+          if (typeof vid.cancelVideoFrameCallback === 'function') {
+            try { vid.cancelVideoFrameCallback(state.videoRenderHandle); } catch {}
+          }
+          clearInterval(state.videoRenderHandle);
+          state.videoRenderHandle = null;
+        }
+        canvasStream.getTracks().forEach((t) => {
+          try { t.stop(); } catch {}
+        });
+      }
+    };
   }
 
   async function startVideoRecording() {
@@ -1398,25 +1480,10 @@
       state.audioStream = null;
     }
 
-    // Siapkan kanvas perekaman 9:16 (1080x1920) agar hasil video tidak menjadi 3:4
-    const vidSize = getAlignedCaptureSize('9:16');
-    const recCanvas = dom.videoRecordCanvas;
-    recCanvas.width = vidSize.width;
-    recCanvas.height = vidSize.height;
-    drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
+    const pipeline = buildLightweight9x16VideoTrack();
+    state.videoStreamCleanup = pipeline.cleanup;
 
-    const targetFps = state.videoTargetFps;
-    state.videoCanvasStream = recCanvas.captureStream(targetFps);
-    const canvasVideoTrack = state.videoCanvasStream.getVideoTracks()[0];
-
-    // Loop render frame ter-crop 9:16 berkesinambungan (rAF + interval cadangan)
-    const renderFrame = () => {
-      if (!state.isRecordingVideo) return;
-      drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
-      state.videoRenderRaf = requestAnimationFrame(renderFrame);
-    };
-
-    const recordStream = new MediaStream([canvasVideoTrack, ...audioTracks]);
+    const recordStream = new MediaStream([pipeline.track, ...audioTracks]);
 
     const mimeCandidates = [
       'video/mp4;codecs=avc1,mp4a.40.2',
@@ -1426,7 +1493,7 @@
       'video/webm'
     ];
     const supportedMime = mimeCandidates.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
-    const targetBitrate = targetFps === 60 ? 16_000_000 : 12_000_000;
+    const targetBitrate = state.videoTargetFps === 60 ? 16_000_000 : 12_000_000;
 
     state.recordedChunks = [];
     try {
@@ -1434,7 +1501,10 @@
       if (supportedMime) options.mimeType = supportedMime;
       state.mediaRecorder = new MediaRecorder(recordStream, options);
     } catch {
-      cleanupVideoCanvasPipeline();
+      if (state.videoStreamCleanup) {
+        state.videoStreamCleanup();
+        state.videoStreamCleanup = null;
+      }
       return;
     }
 
@@ -1443,7 +1513,10 @@
     };
 
     state.mediaRecorder.onstop = async () => {
-      cleanupVideoCanvasPipeline();
+      if (state.videoStreamCleanup) {
+        state.videoStreamCleanup();
+        state.videoStreamCleanup = null;
+      }
       setTorch(false);
       if (state.audioStream) {
         state.audioStream.getTracks().forEach((t) => {
@@ -1456,9 +1529,10 @@
       const ext = isMp4 ? 'mp4' : 'webm';
       const blob = new Blob(state.recordedChunks, { type: state.mediaRecorder.mimeType || 'video/mp4' });
 
+      const vidSize = getAlignedCaptureSize('9:16');
       dom.bufferCanvas.width = vidSize.width;
       dom.bufferCanvas.height = vidSize.height;
-      bufferCtx.drawImage(recCanvas, 0, 0);
+      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, false);
       const thumbDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.92);
       const compactThumbUrl = createCompactThumbnailFromCanvas(dom.bufferCanvas) || thumbDataUrl;
 
@@ -1487,13 +1561,6 @@
     dom.videoTimerPill.classList.add('recording');
     dom.videoTimerText.textContent = '00:00';
 
-    state.videoRenderRaf = requestAnimationFrame(renderFrame);
-    state.videoRenderInterval = setInterval(() => {
-      if (state.isRecordingVideo) {
-        drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
-      }
-    }, Math.round(1000 / targetFps));
-
     state.videoTimerInterval = setInterval(() => {
       state.videoSeconds += 1;
       const mins = String(Math.floor(state.videoSeconds / 60)).padStart(2, '0');
@@ -1501,7 +1568,8 @@
       dom.videoTimerText.textContent = `${mins}:${secs}`;
     }, 1000);
 
-    state.mediaRecorder.start(250);
+    // Tanpa timeslice kecil agar encoder hardware berjalan mulus tanpa alokasi memori berulang
+    state.mediaRecorder.start();
   }
 
   function stopVideoRecording() {
@@ -1545,7 +1613,6 @@
       }
     }
 
-    // 1. Mulai perekaman hardware mulus jika mode LIVE diaktifkan user
     const liveRecorder = state.liveEnabled ? startHardwareLiveClipRecorder() : null;
     const liveStartTs = performance.now();
     let bestScore = -1;
@@ -1563,7 +1630,6 @@
           await sleep(80);
         }
       } else {
-        // Ritme KEDIP (pre-flash singkat lalu main flash dengan jeda AE sensor)
         if (state.liveEnabled) await sleep(280);
         await setTorch(true);
         await sleep(160);
@@ -1946,7 +2012,6 @@
       setZoomLevel(2.0, { animated: true, showSlider: false });
     });
 
-    // Buka/tutup pill pilihan flash (Off • Auto • Nyala)
     dom.btnFlash.addEventListener('click', (e) => {
       e.stopPropagation();
       if (dom.btnFlash.disabled) return;
@@ -1989,7 +2054,6 @@
       if (dom.cameraShell) dom.cameraShell.dataset.ratio = next;
     });
 
-    // Buka/tutup modal pengaturan + toggle 3 fitur
     dom.btnSettings.addEventListener('click', (e) => {
       e.stopPropagation();
       if (state.isRecordingVideo) return;
