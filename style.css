@@ -331,7 +331,7 @@ body {
   background: radial-gradient(circle at center, rgba(0, 0, 0, 0) 48%, rgba(0, 0, 0, 0.38) 100%);
 }
 
-/* Cincin Fokus Ketuk Layar + Penggeser Cahaya Matahari */
+/* Cincin Fokus Ketuk Layar + Penggeser Cahaya Matahari + Tombol Kunci Gembok */
 .ios-focus-ring {
   position: absolute;
   z-index: 12;
@@ -352,7 +352,7 @@ body {
 }
 
 .ios-focus-ring.dimmed {
-  opacity: 0.42;
+  opacity: 0.45;
 }
 
 .ios-focus-ring.locked {
@@ -415,6 +415,51 @@ body {
   transition: transform 0.06s linear;
 }
 
+/* Tombol Gembok Interaktif di Bawah Kotak Fokus */
+.focus-lock-btn {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 8px);
+  transform: translateX(-50%);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.2px solid rgba(255, 214, 10, 0.65);
+  background: rgba(18, 18, 20, 0.82);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--ios-yellow);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+  transition: transform 0.14s ease, background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.focus-lock-btn:active {
+  transform: translateX(-50%) scale(0.88);
+}
+
+.focus-lock-btn .lock-icon-closed {
+  display: none;
+}
+
+.focus-lock-btn.locked {
+  background: var(--ios-yellow);
+  border-color: var(--ios-yellow);
+  color: #000000;
+}
+
+.focus-lock-btn.locked .lock-icon-open {
+  display: none;
+}
+
+.focus-lock-btn.locked .lock-icon-closed {
+  display: block;
+}
+
 /* Badge Kunci Fokus & Cahaya (AE/AF Lock) */
 .ae-af-lock-badge {
   position: absolute;
@@ -422,6 +467,9 @@ body {
   left: 50%;
   transform: translateX(-50%);
   z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 4px 11px;
   border-radius: 6px;
   background: var(--ios-yellow);
