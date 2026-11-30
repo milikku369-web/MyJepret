@@ -46,6 +46,8 @@
     cameraGridOverlay: document.getElementById('cameraGridOverlay'),
     portraitDepthOverlay: document.getElementById('portraitDepthOverlay'),
     focusRing: document.getElementById('focusRing'),
+    focusSunIcon: document.getElementById('focusSunIcon'),
+    aeAfLockBadge: document.getElementById('aeAfLockBadge'),
     lensStatusBadge: document.getElementById('lensStatusBadge'),
     recBufferBadge: document.getElementById('recBufferBadge'),
     portraitLightingBadge: document.getElementById('portraitLightingBadge'),
@@ -135,6 +137,19 @@
     isSwitchingLens: false,
     zoomAnimRaf: null,
     zoomTrayHideTimer: null,
+
+    // Kontrol Fokus & Pencahayaan (Tap to Focus + AE/AF Lock)
+    focusCaps: {
+      focusModes: [],
+      exposureModes: [],
+      pointsOfInterest: false,
+      exposureRange: null
+    },
+    isAeAfLocked: false,
+    exposureBias: 0, // -1.0 (gelap) .. +1.0 (terang)
+    focusVisible: false,
+    focusHideTimer: null,
+    focusFadeTimer: null,
 
     cameraMode: 'photo',
     flashMode: 'off',
@@ -724,6 +739,167 @@
   }
 
   // --------------------------------------------------------------------------
+  // 0D. Tap-to-Focus, Penggeser Cahaya Matahari & Kunci AE/AF (AE/AF Lock)
+  // --------------------------------------------------------------------------
+  function clearFocusTimers() {
+    if (state.focusHideTimer) {
+      clearTimeout(state.focusHideTimer);
+      state.focusHideTimer = null;
+    }
+    if (state.focusFadeTimer) {
+      clearTimeout(state.focusFadeTimer);
+      state.focusFadeTimer = null;
+    }
+  }
+
+  function updateSunIndicatorPosition() {
+    if (!dom.focusSunIcon) return;
+    // bias -1.0 -> +26px (bawah/gelap), +1.0 -> -26px (atas/terang)
+    const offsetY = Math.round(-state.exposureBias * 26);
+    dom.focusSunIcon.style.transform = `translateY(${offsetY}px)`;
+  }
+
+  function applyExposureVisualFilter() {
+    if (!dom.viewfinder) return;
+    if (Math.abs(state.exposureBias) < 0.02) {
+      dom.viewfinder.style.filter = '';
+      return;
+    }
+    const brightness = (1 + state.exposureBias * 0.42).toFixed(3);
+    const contrast = (1 + Math.abs(state.exposureBias) * 0.05).toFixed(3);
+    dom.viewfinder.style.filter = `brightness(${brightness}) contrast(${contrast})`;
+  }
+
+  async function applyExposureBias(biasValue) {
+    state.exposureBias = Math.max(-1, Math.min(1, Number(biasValue) || 0));
+    updateSunIndicatorPosition();
+
+    // Gunakan kompensasi eksposur hardware jika didukung sensor, dan sinkronkan pratinjau
+    if (state.videoTrack && state.focusCaps.exposureRange) {
+      const { min, max } = state.focusCaps.exposureRange;
+      const mid = (min + max) / 2;
+      const halfSpan = (max - min) / 2;
+      const targetEv = mid + state.exposureBias * halfSpan;
+      try {
+        await state.videoTrack.applyConstraints({
+          advanced: [{ exposureCompensation: targetEv }]
+        });
+        dom.viewfinder.style.filter = '';
+        return;
+      } catch {}
+    }
+
+    applyExposureVisualFilter();
+  }
+
+  async function applyCameraFocusAndExposureAt(normX, normY, { lock = false } = {}) {
+    if (!state.videoTrack) return;
+
+    const clampedX = Math.max(0.05, Math.min(0.95, normX));
+    const clampedY = Math.max(0.05, Math.min(0.95, normY));
+    const constraintObj = {};
+
+    if (state.focusCaps.pointsOfInterest) {
+      constraintObj.pointsOfInterest = [{ x: clampedX, y: clampedY }];
+    }
+
+    if (lock) {
+      if (state.focusCaps.focusModes.includes('manual')) {
+        constraintObj.focusMode = 'manual';
+      } else if (state.focusCaps.focusModes.includes('single-shot')) {
+        constraintObj.focusMode = 'single-shot';
+      }
+      if (state.focusCaps.exposureModes.includes('manual')) {
+        constraintObj.exposureMode = 'manual';
+      }
+    } else {
+      if (state.focusCaps.focusModes.includes('single-shot')) {
+        constraintObj.focusMode = 'single-shot';
+      } else if (state.focusCaps.focusModes.includes('continuous')) {
+        constraintObj.focusMode = 'continuous';
+      }
+      if (state.focusCaps.exposureModes.includes('continuous')) {
+        constraintObj.exposureMode = 'continuous';
+      }
+    }
+
+    if (Object.keys(constraintObj).length > 0) {
+      try {
+        await state.videoTrack.applyConstraints({ advanced: [constraintObj] });
+      } catch {}
+    }
+  }
+
+  function scheduleFocusRingAutoFade() {
+    clearFocusTimers();
+    if (state.isAeAfLocked) return;
+
+    state.focusFadeTimer = setTimeout(() => {
+      dom.focusRing.classList.add('dimmed');
+    }, 1800);
+
+    state.focusHideTimer = setTimeout(() => {
+      if (!state.isAeAfLocked) {
+        dom.focusRing.classList.remove('show', 'dimmed', 'locked');
+        state.focusVisible = false;
+      }
+    }, 3400);
+  }
+
+  async function triggerTapFocusAt(clientX, clientY, { lock = false } = {}) {
+    const rect = dom.viewfinderStage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const localX = Math.max(38, Math.min(rect.width - 54, clientX - rect.left));
+    const localY = Math.max(38, Math.min(rect.height - 38, clientY - rect.top));
+    const normX = (clientX - rect.left) / rect.width;
+    const normY = (clientY - rect.top) / rect.height;
+
+    // Jika sebelumnya terkunci dan user tap biasa lagi -> buka kunci
+    if (!lock && state.isAeAfLocked) {
+      state.isAeAfLocked = false;
+      if (dom.aeAfLockBadge) dom.aeAfLockBadge.classList.add('hidden');
+    }
+
+    if (lock) {
+      state.isAeAfLocked = true;
+      if (dom.aeAfLockBadge) dom.aeAfLockBadge.classList.remove('hidden');
+      triggerHaptic([16, 35, 20]);
+    } else {
+      triggerHaptic(8);
+    }
+
+    // Reset exposure ke netral setiap pindah titik fokus baru
+    state.exposureBias = 0;
+    updateSunIndicatorPosition();
+    applyExposureVisualFilter();
+
+    dom.focusRing.style.left = `${localX}px`;
+    dom.focusRing.style.top = `${localY}px`;
+    dom.focusRing.classList.remove('dimmed', 'locked', 'lock-pulse', 'show');
+    void dom.focusRing.offsetWidth;
+    dom.focusRing.classList.add('show');
+    if (lock) {
+      dom.focusRing.classList.add('locked', 'lock-pulse');
+    }
+    state.focusVisible = true;
+
+    await applyCameraFocusAndExposureAt(normX, normY, { lock });
+    scheduleFocusRingAutoFade();
+  }
+
+  function resetFocusAndExposureState() {
+    clearFocusTimers();
+    state.isAeAfLocked = false;
+    state.exposureBias = 0;
+    state.focusVisible = false;
+    updateSunIndicatorPosition();
+    if (dom.viewfinder) dom.viewfinder.style.filter = '';
+    if (dom.aeAfLockBadge) dom.aeAfLockBadge.classList.add('hidden');
+    if (dom.focusRing) dom.focusRing.classList.remove('show', 'dimmed', 'locked', 'lock-pulse');
+  }
+
+  // --------------------------------------------------------------------------
   // 1. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2) + Lurus Tengah Shutter
   // --------------------------------------------------------------------------
   function triggerModeBlurTransition() {
@@ -870,6 +1046,11 @@
     targetCtx.save();
     targetCtx.imageSmoothingEnabled = true;
     targetCtx.imageSmoothingQuality = 'high';
+    if (!state.focusCaps.exposureRange && Math.abs(state.exposureBias) >= 0.02) {
+      const brightness = (1 + state.exposureBias * 0.42).toFixed(3);
+      const contrast = (1 + Math.abs(state.exposureBias) * 0.05).toFixed(3);
+      targetCtx.filter = `brightness(${brightness}) contrast(${contrast})`;
+    }
     if (state.facingMode === 'user' && state.settings.mirrorSelfie) {
       targetCtx.translate(tw, 0);
       targetCtx.scale(-1, 1);
@@ -924,6 +1105,7 @@
   // 4. Pembukaan Kamera Full HD Seimbang & Kontrol UI Tombol Flash Bulat
   // --------------------------------------------------------------------------
   function stopCurrentStream() {
+    resetFocusAndExposureState();
     if (state.stream) {
       state.stream.getTracks().forEach((t) => {
         try { t.stop(); } catch {}
@@ -1043,12 +1225,38 @@
 
     state.supportsTorch = false;
     state.supportsZoom = false;
+    state.focusCaps = {
+      focusModes: [],
+      exposureModes: [],
+      pointsOfInterest: false,
+      exposureRange: null
+    };
+
     if (state.videoTrack && typeof state.videoTrack.getCapabilities === 'function') {
       const caps = state.videoTrack.getCapabilities();
       state.supportsTorch = Boolean(caps.torch);
       if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
         state.supportsZoom = true;
         state.zoomRange = { min: caps.zoom.min, max: caps.zoom.max };
+      }
+      if (Array.isArray(caps.focusMode)) {
+        state.focusCaps.focusModes = caps.focusMode;
+      }
+      if (Array.isArray(caps.exposureMode)) {
+        state.focusCaps.exposureModes = caps.exposureMode;
+      }
+      if (caps.pointsOfInterest) {
+        state.focusCaps.pointsOfInterest = true;
+      }
+      if (
+        caps.exposureCompensation &&
+        typeof caps.exposureCompensation.min === 'number' &&
+        typeof caps.exposureCompensation.max === 'number'
+      ) {
+        state.focusCaps.exposureRange = {
+          min: caps.exposureCompensation.min,
+          max: caps.exposureCompensation.max
+        };
       }
     }
 
@@ -1251,7 +1459,8 @@
       state.aspectRatio !== '3:4' ||
       state.facingMode === 'user' ||
       state.digitalCropZoom > 1.02 ||
-      isPortrait;
+      isPortrait ||
+      (!state.focusCaps.exposureRange && Math.abs(state.exposureBias) >= 0.02);
     let targetStream = state.stream;
     let cleanupProcessed = null;
 
@@ -1423,6 +1632,7 @@
       typeof window.MediaStreamTrackGenerator === 'function' &&
       state.facingMode === 'environment' &&
       state.digitalCropZoom <= 1.02 &&
+      (state.focusCaps.exposureRange || Math.abs(state.exposureBias) < 0.02) &&
       state.videoTrack
     ) {
       try {
@@ -1965,13 +2175,25 @@
     }
 
     let touchStartX = 0;
+    let touchStartY = 0;
     let initialPinchDist = 0;
     let initialPinchZoom = 1.0;
     let wasPinching = false;
 
+    // Variabel gestur Tap-to-Focus, Long-Press AE/AF Lock & Geser Cahaya Matahari
+    let vfLongPressTimer = null;
+    let vfLongPressTriggered = false;
+    let isDraggingExposure = false;
+    let exposureDragStartY = 0;
+    let exposureDragStartBias = 0;
+
     const getTouchDistance = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
 
     dom.viewfinderStage.addEventListener('touchstart', (e) => {
+      clearTimeout(vfLongPressTimer);
+      vfLongPressTriggered = false;
+      isDraggingExposure = false;
+
       if (e.touches.length === 2) {
         wasPinching = true;
         initialPinchDist = getTouchDistance(e.touches[0], e.touches[1]);
@@ -1979,24 +2201,69 @@
         revealZoomSliderTemporarily();
       } else if (e.touches.length === 1) {
         wasPinching = false;
-        touchStartX = e.touches[0].clientX;
+        const t = e.touches[0];
+        touchStartX = t.clientX;
+        touchStartY = t.clientY;
+        exposureDragStartY = t.clientY;
+        exposureDragStartBias = state.exposureBias;
+
+        if (!e.target.closest('button') && !e.target.closest('#zoomSliderTray') && !e.target.closest('#flashPickerTray')) {
+          vfLongPressTimer = setTimeout(() => {
+            vfLongPressTriggered = true;
+            triggerTapFocusAt(t.clientX, t.clientY, { lock: true });
+          }, 520);
+        }
       }
     }, { passive: true });
 
     dom.viewfinderStage.addEventListener('touchmove', (e) => {
       if (e.touches.length === 2 && initialPinchDist > 0) {
+        clearTimeout(vfLongPressTimer);
         const curDist = getTouchDistance(e.touches[0], e.touches[1]);
         const ratio = curDist / initialPinchDist;
         const nextZoom = initialPinchZoom * ratio;
         setZoomLevel(nextZoom, { animated: false, showSlider: true });
+        return;
+      }
+
+      if (e.touches.length === 1 && !wasPinching) {
+        const t = e.touches[0];
+        const dx = t.clientX - touchStartX;
+        const dy = t.clientY - touchStartY;
+
+        if (Math.hypot(dx, dy) > 10) {
+          clearTimeout(vfLongPressTimer);
+        }
+
+        // Jika kotak fokus sedang tampil & jari digeser vertikal -> atur cahaya (exposure)
+        if (state.focusVisible && !vfLongPressTriggered && Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+          isDraggingExposure = true;
+          clearFocusTimers();
+          dom.focusRing.classList.remove('dimmed');
+          const deltaBias = -(t.clientY - exposureDragStartY) / 140;
+          applyExposureBias(exposureDragStartBias + deltaBias);
+        }
       }
     }, { passive: true });
 
     dom.viewfinderStage.addEventListener('touchend', (e) => {
+      clearTimeout(vfLongPressTimer);
+
       if (wasPinching) {
         if (e.touches.length === 0) wasPinching = false;
         return;
       }
+
+      if (isDraggingExposure) {
+        isDraggingExposure = false;
+        scheduleFocusRingAutoFade();
+        return;
+      }
+
+      if (vfLongPressTriggered) {
+        return;
+      }
+
       if (state.isRecordingVideo) return;
       if (!e.changedTouches || e.changedTouches.length !== 1) return;
       const dx = e.changedTouches[0].clientX - touchStartX;
@@ -2167,13 +2434,12 @@
         dom.flashPickerTray.classList.add('hidden');
         return;
       }
+      if (vfLongPressTriggered) {
+        vfLongPressTriggered = false;
+        return;
+      }
       if (e.target.closest('button') || e.target.closest('#zoomSliderTray') || e.target.closest('#flashPickerTray')) return;
-      triggerHaptic(8);
-      const rect = dom.viewfinderStage.getBoundingClientRect();
-      dom.focusRing.style.left = `${e.clientX - rect.left}px`;
-      dom.focusRing.style.top = `${e.clientY - rect.top}px`;
-      dom.focusRing.classList.add('show');
-      setTimeout(() => dom.focusRing.classList.remove('show'), 750);
+      triggerTapFocusAt(e.clientX, e.clientY, { lock: false });
     });
 
     dom.btnShutter.addEventListener('click', () => {
