@@ -5,7 +5,7 @@
 (() => {
   'use strict';
 
-  const LENS_PROFILE_KEY = 'myjepret_lens_profile_v2';
+  const LENS_PROFILE_KEY = 'myjepret_lens_profile_v3';
   const LS_GALLERY_KEY = 'myjepret_local_gallery_v1';
   const SETTINGS_KEY = 'myjepret_camera_settings_v1';
   const DB_NAME = 'MyJepretGalleryDB_v3';
@@ -131,6 +131,7 @@
     digitalCropZoom: 1.0,
     mainRearDeviceId: null,
     ultrawideDeviceId: null,
+    hasUltrawide: false,
     savedProfile: null,
     supportsTorch: false,
     supportsZoom: false,
@@ -608,7 +609,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0C. Profil Lensa Lintas-Reload
+  // 0C. Profil Lensa & Deteksi Otomatis Lensa Ultrawide Lintas-Perangkat
   // --------------------------------------------------------------------------
   function loadSavedLensProfile() {
     try {
@@ -617,15 +618,27 @@
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed.mainIndex === 'number') {
         state.savedProfile = parsed;
+        state.hasUltrawide = Boolean(parsed.hasUltrawide);
       }
     } catch {}
   }
 
   function saveLensProfile(profile) {
     state.savedProfile = profile;
+    state.hasUltrawide = Boolean(profile.hasUltrawide);
     try {
       localStorage.setItem(LENS_PROFILE_KEY, JSON.stringify(profile));
     } catch {}
+  }
+
+  function hasUltrawideSupport() {
+    if (state.facingMode !== 'environment') return false;
+    const hwMinZoomSupportsWide = state.supportsZoom && state.zoomRange.min < 0.95;
+    return Boolean(state.hasUltrawide && state.ultrawideDeviceId) || hwMinZoomSupportsWide;
+  }
+
+  function getMinAllowedZoom() {
+    return hasUltrawideSupport() ? 0.6 : 1.0;
   }
 
   function getRearCameraList(devices) {
@@ -644,32 +657,48 @@
       if (rearDevices.length === 0 || !rearDevices[0].label) return false;
 
       if (state.savedProfile) {
-        const { mainLabel, mainIndex, ultraLabel, ultraIndex } = state.savedProfile;
+        const { mainLabel, mainIndex, ultraLabel, ultraIndex, hasUltrawide } = state.savedProfile;
         const matchedMain =
           (mainLabel && rearDevices.find((d) => d.label === mainLabel)) ||
           rearDevices[mainIndex] ||
           rearDevices[0];
-        const matchedUltra =
-          (ultraLabel && rearDevices.find((d) => d.label === ultraLabel)) ||
-          (typeof ultraIndex === 'number' ? rearDevices[ultraIndex] : null) ||
-          rearDevices.find((d) => d.deviceId !== matchedMain.deviceId) ||
-          null;
+
+        let matchedUltra = null;
+        if (hasUltrawide && rearDevices.length > 1) {
+          matchedUltra =
+            (ultraLabel && rearDevices.find((d) => d.label === ultraLabel && d.deviceId !== matchedMain.deviceId)) ||
+            (typeof ultraIndex === 'number' && rearDevices[ultraIndex] && rearDevices[ultraIndex].deviceId !== matchedMain.deviceId
+              ? rearDevices[ultraIndex]
+              : null) ||
+            rearDevices.find((d) => d.deviceId !== matchedMain.deviceId) ||
+            null;
+        }
 
         state.mainRearDeviceId = matchedMain ? matchedMain.deviceId : null;
         state.ultrawideDeviceId = matchedUltra ? matchedUltra.deviceId : null;
+        state.hasUltrawide = Boolean(hasUltrawide && state.ultrawideDeviceId);
         return Boolean(state.mainRearDeviceId);
+      }
+
+      if (rearDevices.length === 1) {
+        state.mainRearDeviceId = rearDevices[0].deviceId;
+        state.ultrawideDeviceId = null;
+        state.hasUltrawide = false;
+        return true;
       }
 
       const byLabelMain =
         rearDevices.find((d) => /camera2\s*0|back\s*0/i.test(d.label) && !/ultra/i.test(d.label)) ||
         rearDevices[0];
+      const nonMainRear = rearDevices.filter((d) => d.deviceId !== byLabelMain.deviceId);
       const byLabelUltra =
-        rearDevices.find((d) => /camera2\s*2|ultra/i.test(d.label)) ||
-        rearDevices.find((d) => d.deviceId !== byLabelMain.deviceId) ||
+        nonMainRear.find((d) => /camera2\s*2|ultra|wide/i.test(d.label) && !/macro|depth|tele/i.test(d.label)) ||
+        nonMainRear[0] ||
         null;
 
       state.mainRearDeviceId = byLabelMain ? byLabelMain.deviceId : null;
       state.ultrawideDeviceId = byLabelUltra ? byLabelUltra.deviceId : null;
+      state.hasUltrawide = Boolean(state.ultrawideDeviceId);
       return Boolean(state.mainRearDeviceId);
     } catch {
       return false;
@@ -684,11 +713,13 @@
       if (rearDevices.length <= 1) {
         if (rearDevices[0]) {
           state.mainRearDeviceId = rearDevices[0].deviceId;
+          state.ultrawideDeviceId = null;
           saveLensProfile({
             mainLabel: rearDevices[0].label || '',
             mainIndex: 0,
             ultraLabel: '',
-            ultraIndex: null
+            ultraIndex: null,
+            hasUltrawide: false
           });
         }
         return;
@@ -713,6 +744,8 @@
             deviceId: dev.deviceId,
             label: dev.label || '',
             index: idx,
+            maxW,
+            maxH,
             maxPixels: maxW * maxH
           });
         } catch {}
@@ -725,17 +758,29 @@
         });
 
         const mainSensor = byResolution[0];
-        const nonMain = byResolution.filter((p) => p.deviceId !== mainSensor.deviceId);
-        const ultraSensor = nonMain.find((p) => /camera2\s*2|ultra/i.test(p.label)) || nonMain[0] || null;
+        // Saring sensor depth/macro beresolusi rendah (<= 2MP / maxW <= 1600) agar tidak dianggap ultrawide
+        const validUltrawideCandidates = byResolution.filter((p) => {
+          if (p.deviceId === mainSensor.deviceId) return false;
+          if (/macro|depth|bokeh|tele/i.test(p.label)) return false;
+          if (p.maxW > 0 && p.maxW <= 1600) return false;
+          return true;
+        });
 
+        const ultraSensor =
+          validUltrawideCandidates.find((p) => /camera2\s*2|ultra|wide/i.test(p.label)) ||
+          validUltrawideCandidates[0] ||
+          null;
+
+        const detectedUltrawide = Boolean(ultraSensor);
         state.mainRearDeviceId = mainSensor.deviceId;
-        state.ultrawideDeviceId = ultraSensor ? ultraSensor.deviceId : null;
+        state.ultrawideDeviceId = detectedUltrawide ? ultraSensor.deviceId : null;
 
         saveLensProfile({
           mainLabel: mainSensor.label,
           mainIndex: mainSensor.index,
-          ultraLabel: ultraSensor ? ultraSensor.label : '',
-          ultraIndex: ultraSensor ? ultraSensor.index : null
+          ultraLabel: detectedUltrawide ? ultraSensor.label : '',
+          ultraIndex: detectedUltrawide ? ultraSensor.index : null,
+          hasUltrawide: detectedUltrawide
         });
       }
     } catch {}
@@ -1255,9 +1300,13 @@
       await resolveRearDeviceIdsWithoutOpeningStream();
     }
 
+    if (state.facingMode === 'environment' && !hasUltrawideSupport() && state.currentZoom < 1.0) {
+      state.currentZoom = 1.0;
+    }
+
     let chosenDeviceId = deviceId;
     if (!chosenDeviceId && state.facingMode === 'environment') {
-      if (targetZoom < 1.0 && state.ultrawideDeviceId) {
+      if (state.currentZoom < 1.0 && state.ultrawideDeviceId) {
         chosenDeviceId = state.ultrawideDeviceId;
       } else if (state.mainRearDeviceId) {
         chosenDeviceId = state.mainRearDeviceId;
@@ -1316,7 +1365,7 @@
         state.videoTrack &&
         state.videoTrack.getSettings().deviceId !== state.mainRearDeviceId
       ) {
-        return startCamera({ deviceId: state.mainRearDeviceId, targetZoom: state.currentZoom });
+        return startCamera({ deviceId: state.mainRearDeviceId, targetZoom: Math.max(1.0, state.currentZoom) });
       }
     }
 
@@ -1368,7 +1417,11 @@
       }
     }
 
-    dom.zoomRangeInput.min = state.facingMode === 'user' ? '1.0' : '0.6';
+    const minAllowed = getMinAllowedZoom();
+    if (state.currentZoom < minAllowed) {
+      state.currentZoom = minAllowed;
+    }
+    dom.zoomRangeInput.min = minAllowed.toFixed(1);
 
     await applySmoothZoom(state.currentZoom);
     updateZoomUI(state.currentZoom);
@@ -1428,12 +1481,12 @@
 
   async function setZoomLevel(newZoom, { animated = true, showSlider = false } = {}) {
     if (state.isSwitchingLens) return;
-    const minZoom = state.facingMode === 'user' ? 1.0 : 0.6;
+    const minZoom = getMinAllowedZoom();
     const clampedZoom = Math.max(minZoom, Math.min(5.0, Math.round(newZoom * 10) / 10));
 
     if (showSlider) revealZoomSliderTemporarily();
 
-    if (state.facingMode === 'environment' && state.ultrawideDeviceId && state.mainRearDeviceId) {
+    if (state.facingMode === 'environment' && hasUltrawideSupport() && state.ultrawideDeviceId && state.mainRearDeviceId) {
       const needsUltrawide = clampedZoom < 1.0;
       const targetSensorId = needsUltrawide ? state.ultrawideDeviceId : state.mainRearDeviceId;
 
@@ -1476,7 +1529,7 @@
     const mirrorPrefix = state.facingMode === 'user' ? 'scaleX(-1) ' : '';
     const effectiveZoom = (zoomValue < 1.0 && state.ultrawideDeviceId) ? 1.0 : zoomValue;
 
-    if (state.supportsZoom && effectiveZoom >= 1.0) {
+    if (state.supportsZoom && (effectiveZoom >= 1.0 || state.zoomRange.min < 0.95)) {
       const hwZoom = Math.max(state.zoomRange.min, Math.min(state.zoomRange.max, effectiveZoom));
       const leftoverDigital = effectiveZoom > hwZoom ? effectiveZoom / hwZoom : 1.0;
       state.digitalCropZoom = leftoverDigital;
@@ -1496,9 +1549,11 @@
   function updateZoomUI(displayZoom = state.currentZoom) {
     const z = displayZoom;
     const isSelfie = state.facingMode === 'user';
+    const showUltrawideBtn = !isSelfie && hasUltrawideSupport();
     const formatted = `${z.toFixed(1)}x`;
 
-    dom.btnLens06.classList.toggle('hidden', isSelfie);
+    dom.btnLens06.classList.toggle('hidden', !showUltrawideBtn);
+    dom.zoomRangeInput.min = getMinAllowedZoom().toFixed(1);
 
     dom.lensStatusBadge.textContent = isSelfie && Math.abs(z - 1.0) < 0.05 ? 'DEPAN' : formatted;
     dom.zoomSliderValue.textContent = z.toFixed(1);
@@ -1509,7 +1564,7 @@
     dom.btnLens10.textContent = '1';
     dom.btnLens20.textContent = '2';
 
-    if (!isSelfie && z < 0.98) {
+    if (showUltrawideBtn && z < 0.98) {
       dom.btnLens06.classList.add('active');
       dom.btnLens06.textContent = `${z.toFixed(1)}x`;
     } else if (z >= 1.98) {
@@ -2429,7 +2484,7 @@
     dom.iosLensDock.addEventListener('pointerleave', () => clearTimeout(dockHoldTimer));
 
     dom.btnLens06.addEventListener('click', () => {
-      if (state.facingMode !== 'environment') return;
+      if (!hasUltrawideSupport()) return;
       triggerHaptic(10);
       setZoomLevel(0.6, { animated: true, showSlider: false });
     });
@@ -2573,6 +2628,7 @@
       state.savedProfile = null;
       state.mainRearDeviceId = null;
       state.ultrawideDeviceId = null;
+      state.hasUltrawide = false;
       startCamera({ targetZoom: 1.0 });
     });
 
@@ -2601,7 +2657,7 @@
       dom.previewModal.classList.add('hidden');
       const resumeDeviceId =
         state.facingMode === 'environment'
-          ? state.currentZoom < 1.0 && state.ultrawideDeviceId
+          ? state.currentZoom < 1.0 && hasUltrawideSupport() && state.ultrawideDeviceId
             ? state.ultrawideDeviceId
             : state.mainRearDeviceId
           : null;
