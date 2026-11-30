@@ -849,25 +849,27 @@
     const expModes = state.focusCaps.exposureModes;
 
     try {
-      // Tahap 1: Paksa reset siklus AF/AE ke continuous + koordinat baru agar sensor benar-benar mencari fokus ulang
-      const retriggerConstraint = {};
-      if (state.focusCaps.pointsOfInterest) {
-        retriggerConstraint.pointsOfInterest = [{ x: clampedX, y: clampedY }];
-      }
-      if (modes.includes('continuous')) {
-        retriggerConstraint.focusMode = 'continuous';
-      }
-      if (expModes.includes('continuous')) {
-        retriggerConstraint.exposureMode = 'continuous';
-      }
-      if (Object.keys(retriggerConstraint).length > 0) {
-        await state.videoTrack.applyConstraints({ advanced: [retriggerConstraint] });
+      // Tahap 1: Paksa reset siklus AF ke continuous + koordinat baru agar sensor benar-benar mencari fokus ulang
+      if (!lock) {
+        const retriggerConstraint = {};
+        if (state.focusCaps.pointsOfInterest) {
+          retriggerConstraint.pointsOfInterest = [{ x: clampedX, y: clampedY }];
+        }
+        if (modes.includes('continuous')) {
+          retriggerConstraint.focusMode = 'continuous';
+        }
+        if (expModes.includes('continuous')) {
+          retriggerConstraint.exposureMode = 'continuous';
+        }
+        if (Object.keys(retriggerConstraint).length > 0) {
+          await state.videoTrack.applyConstraints({ advanced: [retriggerConstraint] });
+        }
+
+        await sleep(70);
+        if (!state.videoTrack) return;
       }
 
-      // Tahap 2: Setelah sensor mulai mengunci titik baru, tembak single-shot atau kunci manual sesuai status
-      await sleep(70);
-      if (!state.videoTrack) return;
-
+      // Tahap 2: Kunci fokus atau terapkan single-shot tanpa menyetel exposureMode ke 'manual' agar layar tidak gelap
       const targetConstraint = {};
       if (state.focusCaps.pointsOfInterest) {
         targetConstraint.pointsOfInterest = [{ x: clampedX, y: clampedY }];
@@ -875,12 +877,20 @@
 
       if (lock) {
         if (modes.includes('manual')) {
+          const settings = state.videoTrack.getSettings ? state.videoTrack.getSettings() : {};
           targetConstraint.focusMode = 'manual';
+          if (typeof settings.focusDistance === 'number') {
+            targetConstraint.focusDistance = settings.focusDistance;
+          }
         } else if (modes.includes('single-shot')) {
           targetConstraint.focusMode = 'single-shot';
         }
-        if (expModes.includes('manual')) {
-          targetConstraint.exposureMode = 'manual';
+
+        if (state.focusCaps.exposureRange) {
+          const { min, max } = state.focusCaps.exposureRange;
+          const mid = (min + max) / 2;
+          const halfSpan = (max - min) / 2;
+          targetConstraint.exposureCompensation = mid + state.exposureBias * halfSpan;
         }
       } else {
         if (modes.includes('single-shot')) {
@@ -930,7 +940,7 @@
       await applyCameraFocusAndExposureAt(state.lastFocusNorm.x, state.lastFocusNorm.y, { lock: false });
       scheduleFocusRingAutoFade();
     } else {
-      // Kunci fokus & cahaya saat ini
+      // Kunci fokus & pertahankan tingkat cahaya saat ini (tanpa membuat layar gelap)
       state.isAeAfLocked = true;
       triggerHaptic([16, 35, 20]);
       dom.focusRing.classList.remove('dimmed', 'lock-pulse');
