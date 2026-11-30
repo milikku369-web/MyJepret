@@ -60,12 +60,37 @@
           <span></span><span></span><span></span><span></span>
         </div>
         <div id="portraitDepthOverlay" class="portrait-depth-overlay hidden" aria-hidden="true"></div>
-        <div id="focusRing" class="ios-focus-ring" aria-hidden="true"></div>
+
+        <!-- Cincin Fokus + Penggeser Cahaya Matahari -->
+        <div id="focusRing" class="ios-focus-ring" aria-hidden="true">
+          <div class="focus-exposure-rail">
+            <div class="focus-exposure-line focus-exposure-line-top"></div>
+            <div id="focusSunIcon" class="focus-sun-icon">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <circle cx="12" cy="12" r="4" fill="currentColor"/>
+                <line x1="12" y1="2" x2="12" y2="4.5"/>
+                <line x1="12" y1="19.5" x2="12" y2="22"/>
+                <line x1="2" y1="12" x2="4.5" y2="12"/>
+                <line x1="19.5" y1="12" x2="22" y2="12"/>
+                <line x1="4.93" y1="4.93" x2="6.7" y2="6.7"/>
+                <line x1="17.3" y1="17.3" x2="19.07" y2="19.07"/>
+                <line x1="19.07" y1="4.93" x2="17.3" y2="6.7"/>
+                <line x1="6.7" y1="17.3" x2="4.93" y2="19.07"/>
+              </svg>
+            </div>
+            <div class="focus-exposure-line focus-exposure-line-bottom"></div>
+          </div>
+        </div>
 
         <!-- Indikator Lensa & Mode -->
         <div class="ios-vf-badges">
           <span id="lensStatusBadge" class="vf-pill">1.0x</span>
           <span id="recBufferBadge" class="vf-pill vf-pill-accent hidden">LIVE</span>
+        </div>
+
+        <!-- Badge Kunci Fokus & Cahaya (AE/AF Lock) -->
+        <div id="aeAfLockBadge" class="ae-af-lock-badge hidden" aria-live="polite">
+          KUNCI AE/AF
         </div>
 
         <div id="portraitLightingBadge" class="portrait-lighting-badge hidden">
