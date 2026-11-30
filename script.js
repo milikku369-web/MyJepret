@@ -47,6 +47,7 @@
     portraitDepthOverlay: document.getElementById('portraitDepthOverlay'),
     focusRing: document.getElementById('focusRing'),
     focusSunIcon: document.getElementById('focusSunIcon'),
+    btnFocusLockToggle: document.getElementById('btnFocusLockToggle'),
     aeAfLockBadge: document.getElementById('aeAfLockBadge'),
     lensStatusBadge: document.getElementById('lensStatusBadge'),
     recBufferBadge: document.getElementById('recBufferBadge'),
@@ -143,9 +144,11 @@
       focusModes: [],
       exposureModes: [],
       pointsOfInterest: false,
-      exposureRange: null
+      exposureRange: null,
+      focusDistanceRange: null
     },
     isAeAfLocked: false,
+    lastFocusNorm: { x: 0.5, y: 0.5 },
     exposureBias: 0, // -1.0 (gelap) .. +1.0 (terang)
     focusVisible: false,
     focusHideTimer: null,
@@ -739,7 +742,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0D. Tap-to-Focus, Penggeser Cahaya Matahari & Kunci AE/AF (AE/AF Lock)
+  // 0D. Tap-to-Focus Aktif, Penggeser Cahaya Matahari & Kunci AE/AF (Gembok)
   // --------------------------------------------------------------------------
   function clearFocusTimers() {
     if (state.focusHideTimer) {
@@ -759,22 +762,65 @@
     dom.focusSunIcon.style.transform = `translateY(${offsetY}px)`;
   }
 
+  function updateLockVisualState() {
+    const locked = state.isAeAfLocked;
+    if (dom.aeAfLockBadge) {
+      dom.aeAfLockBadge.classList.toggle('hidden', !locked);
+    }
+    if (dom.btnFocusLockToggle) {
+      dom.btnFocusLockToggle.classList.toggle('locked', locked);
+      dom.btnFocusLockToggle.setAttribute('aria-pressed', String(locked));
+      dom.btnFocusLockToggle.setAttribute(
+        'aria-label',
+        locked ? 'Buka Kunci Fokus dan Cahaya' : 'Kunci Fokus dan Cahaya'
+      );
+    }
+    if (dom.focusRing) {
+      dom.focusRing.classList.toggle('locked', locked);
+      if (locked) {
+        dom.focusRing.classList.remove('dimmed');
+      }
+    }
+  }
+
   function applyExposureVisualFilter() {
     if (!dom.viewfinder) return;
     if (Math.abs(state.exposureBias) < 0.02) {
       dom.viewfinder.style.filter = '';
       return;
     }
-    const brightness = (1 + state.exposureBias * 0.42).toFixed(3);
+    const brightness = (1 + state.exposureBias * 0.45).toFixed(3);
     const contrast = (1 + Math.abs(state.exposureBias) * 0.05).toFixed(3);
     dom.viewfinder.style.filter = `brightness(${brightness}) contrast(${contrast})`;
+  }
+
+  async function resetHardwareExposureToAuto() {
+    state.exposureBias = 0;
+    updateSunIndicatorPosition();
+    if (dom.viewfinder) dom.viewfinder.style.filter = '';
+
+    if (!state.videoTrack) return;
+    const resetConstraint = {};
+    if (state.focusCaps.exposureModes.includes('continuous')) {
+      resetConstraint.exposureMode = 'continuous';
+    }
+    if (state.focusCaps.exposureRange) {
+      const { min, max } = state.focusCaps.exposureRange;
+      const neutralEv = Math.max(min, Math.min(max, 0));
+      resetConstraint.exposureCompensation = neutralEv;
+    }
+    if (Object.keys(resetConstraint).length > 0) {
+      try {
+        await state.videoTrack.applyConstraints({ advanced: [resetConstraint] });
+      } catch {}
+    }
   }
 
   async function applyExposureBias(biasValue) {
     state.exposureBias = Math.max(-1, Math.min(1, Number(biasValue) || 0));
     updateSunIndicatorPosition();
 
-    // Gunakan kompensasi eksposur hardware jika didukung sensor, dan sinkronkan pratinjau
+    // Terapkan kompensasi eksposur hardware jika didukung sensor, dan sinkronkan pratinjau
     if (state.videoTrack && state.focusCaps.exposureRange) {
       const { min, max } = state.focusCaps.exposureRange;
       const mid = (min + max) / 2;
@@ -797,37 +843,60 @@
 
     const clampedX = Math.max(0.05, Math.min(0.95, normX));
     const clampedY = Math.max(0.05, Math.min(0.95, normY));
-    const constraintObj = {};
+    state.lastFocusNorm = { x: clampedX, y: clampedY };
 
-    if (state.focusCaps.pointsOfInterest) {
-      constraintObj.pointsOfInterest = [{ x: clampedX, y: clampedY }];
-    }
+    const modes = state.focusCaps.focusModes;
+    const expModes = state.focusCaps.exposureModes;
 
-    if (lock) {
-      if (state.focusCaps.focusModes.includes('manual')) {
-        constraintObj.focusMode = 'manual';
-      } else if (state.focusCaps.focusModes.includes('single-shot')) {
-        constraintObj.focusMode = 'single-shot';
+    try {
+      // Tahap 1: Paksa reset siklus AF/AE ke continuous + koordinat baru agar sensor benar-benar mencari fokus ulang
+      const retriggerConstraint = {};
+      if (state.focusCaps.pointsOfInterest) {
+        retriggerConstraint.pointsOfInterest = [{ x: clampedX, y: clampedY }];
       }
-      if (state.focusCaps.exposureModes.includes('manual')) {
-        constraintObj.exposureMode = 'manual';
+      if (modes.includes('continuous')) {
+        retriggerConstraint.focusMode = 'continuous';
       }
-    } else {
-      if (state.focusCaps.focusModes.includes('single-shot')) {
-        constraintObj.focusMode = 'single-shot';
-      } else if (state.focusCaps.focusModes.includes('continuous')) {
-        constraintObj.focusMode = 'continuous';
+      if (expModes.includes('continuous')) {
+        retriggerConstraint.exposureMode = 'continuous';
       }
-      if (state.focusCaps.exposureModes.includes('continuous')) {
-        constraintObj.exposureMode = 'continuous';
+      if (Object.keys(retriggerConstraint).length > 0) {
+        await state.videoTrack.applyConstraints({ advanced: [retriggerConstraint] });
       }
-    }
 
-    if (Object.keys(constraintObj).length > 0) {
-      try {
-        await state.videoTrack.applyConstraints({ advanced: [constraintObj] });
-      } catch {}
-    }
+      // Tahap 2: Setelah sensor mulai mengunci titik baru, tembak single-shot atau kunci manual sesuai status
+      await sleep(70);
+      if (!state.videoTrack) return;
+
+      const targetConstraint = {};
+      if (state.focusCaps.pointsOfInterest) {
+        targetConstraint.pointsOfInterest = [{ x: clampedX, y: clampedY }];
+      }
+
+      if (lock) {
+        if (modes.includes('manual')) {
+          targetConstraint.focusMode = 'manual';
+        } else if (modes.includes('single-shot')) {
+          targetConstraint.focusMode = 'single-shot';
+        }
+        if (expModes.includes('manual')) {
+          targetConstraint.exposureMode = 'manual';
+        }
+      } else {
+        if (modes.includes('single-shot')) {
+          targetConstraint.focusMode = 'single-shot';
+        } else if (modes.includes('continuous')) {
+          targetConstraint.focusMode = 'continuous';
+        }
+        if (expModes.includes('continuous')) {
+          targetConstraint.exposureMode = 'continuous';
+        }
+      }
+
+      if (Object.keys(targetConstraint).length > 0) {
+        await state.videoTrack.applyConstraints({ advanced: [targetConstraint] });
+      }
+    } catch {}
   }
 
   function scheduleFocusRingAutoFade() {
@@ -835,52 +904,70 @@
     if (state.isAeAfLocked) return;
 
     state.focusFadeTimer = setTimeout(() => {
-      dom.focusRing.classList.add('dimmed');
-    }, 1800);
+      if (!state.isAeAfLocked) {
+        dom.focusRing.classList.add('dimmed');
+      }
+    }, 2200);
 
     state.focusHideTimer = setTimeout(() => {
       if (!state.isAeAfLocked) {
         dom.focusRing.classList.remove('show', 'dimmed', 'locked');
         state.focusVisible = false;
       }
-    }, 3400);
+    }, 4200);
+  }
+
+  async function toggleAeAfLockFromButton() {
+    if (!state.focusVisible || !state.videoTrack) return;
+    clearFocusTimers();
+
+    if (state.isAeAfLocked) {
+      // Buka kunci -> kembalikan ke auto focus & auto exposure
+      state.isAeAfLocked = false;
+      triggerHaptic(10);
+      updateLockVisualState();
+      await resetHardwareExposureToAuto();
+      await applyCameraFocusAndExposureAt(state.lastFocusNorm.x, state.lastFocusNorm.y, { lock: false });
+      scheduleFocusRingAutoFade();
+    } else {
+      // Kunci fokus & cahaya saat ini
+      state.isAeAfLocked = true;
+      triggerHaptic([16, 35, 20]);
+      dom.focusRing.classList.remove('dimmed', 'lock-pulse');
+      void dom.focusRing.offsetWidth;
+      dom.focusRing.classList.add('lock-pulse');
+      updateLockVisualState();
+      await applyCameraFocusAndExposureAt(state.lastFocusNorm.x, state.lastFocusNorm.y, { lock: true });
+    }
   }
 
   async function triggerTapFocusAt(clientX, clientY, { lock = false } = {}) {
     const rect = dom.viewfinderStage.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
 
-    const localX = Math.max(38, Math.min(rect.width - 54, clientX - rect.left));
-    const localY = Math.max(38, Math.min(rect.height - 38, clientY - rect.top));
+    const localX = Math.max(42, Math.min(rect.width - 56, clientX - rect.left));
+    const localY = Math.max(54, Math.min(rect.height - 54, clientY - rect.top));
     const normX = (clientX - rect.left) / rect.width;
     const normY = (clientY - rect.top) / rect.height;
 
-    // Jika sebelumnya terkunci dan user tap biasa lagi -> buka kunci
-    if (!lock && state.isAeAfLocked) {
-      state.isAeAfLocked = false;
-      if (dom.aeAfLockBadge) dom.aeAfLockBadge.classList.add('hidden');
-    }
+    // Reset total cahaya & status kunci setiap kali tap titik baru
+    state.isAeAfLocked = Boolean(lock);
+    await resetHardwareExposureToAuto();
+    updateLockVisualState();
 
     if (lock) {
-      state.isAeAfLocked = true;
-      if (dom.aeAfLockBadge) dom.aeAfLockBadge.classList.remove('hidden');
       triggerHaptic([16, 35, 20]);
     } else {
-      triggerHaptic(8);
+      triggerHaptic(9);
     }
-
-    // Reset exposure ke netral setiap pindah titik fokus baru
-    state.exposureBias = 0;
-    updateSunIndicatorPosition();
-    applyExposureVisualFilter();
 
     dom.focusRing.style.left = `${localX}px`;
     dom.focusRing.style.top = `${localY}px`;
-    dom.focusRing.classList.remove('dimmed', 'locked', 'lock-pulse', 'show');
+    dom.focusRing.classList.remove('dimmed', 'lock-pulse', 'show');
     void dom.focusRing.offsetWidth;
     dom.focusRing.classList.add('show');
     if (lock) {
-      dom.focusRing.classList.add('locked', 'lock-pulse');
+      dom.focusRing.classList.add('lock-pulse');
     }
     state.focusVisible = true;
 
@@ -894,8 +981,8 @@
     state.exposureBias = 0;
     state.focusVisible = false;
     updateSunIndicatorPosition();
+    updateLockVisualState();
     if (dom.viewfinder) dom.viewfinder.style.filter = '';
-    if (dom.aeAfLockBadge) dom.aeAfLockBadge.classList.add('hidden');
     if (dom.focusRing) dom.focusRing.classList.remove('show', 'dimmed', 'locked', 'lock-pulse');
   }
 
@@ -1047,7 +1134,7 @@
     targetCtx.imageSmoothingEnabled = true;
     targetCtx.imageSmoothingQuality = 'high';
     if (!state.focusCaps.exposureRange && Math.abs(state.exposureBias) >= 0.02) {
-      const brightness = (1 + state.exposureBias * 0.42).toFixed(3);
+      const brightness = (1 + state.exposureBias * 0.45).toFixed(3);
       const contrast = (1 + Math.abs(state.exposureBias) * 0.05).toFixed(3);
       targetCtx.filter = `brightness(${brightness}) contrast(${contrast})`;
     }
@@ -1229,7 +1316,8 @@
       focusModes: [],
       exposureModes: [],
       pointsOfInterest: false,
-      exposureRange: null
+      exposureRange: null,
+      focusDistanceRange: null
     };
 
     if (state.videoTrack && typeof state.videoTrack.getCapabilities === 'function') {
@@ -1256,6 +1344,16 @@
         state.focusCaps.exposureRange = {
           min: caps.exposureCompensation.min,
           max: caps.exposureCompensation.max
+        };
+      }
+      if (
+        caps.focusDistance &&
+        typeof caps.focusDistance.min === 'number' &&
+        typeof caps.focusDistance.max === 'number'
+      ) {
+        state.focusCaps.focusDistanceRange = {
+          min: caps.focusDistance.min,
+          max: caps.focusDistance.max
         };
       }
     }
@@ -2172,6 +2270,14 @@
     window.addEventListener('resize', centerActiveModeItem);
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(centerActiveModeItem).catch(() => {});
+    }
+
+    // Klik ikon gembok di kotak fokus untuk mengunci/membuka kunci AE/AF
+    if (dom.btnFocusLockToggle) {
+      dom.btnFocusLockToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleAeAfLockFromButton();
+      });
     }
 
     let touchStartX = 0;
