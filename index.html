@@ -115,8 +115,66 @@
           <span>KUNCI AE/AF</span>
         </div>
 
-        <div id="portraitLightingBadge" class="portrait-lighting-badge hidden">
-          CAHAYA ALAMI
+        <!-- Carousel 6 Pencahayaan Potret ala iPhone (Portrait Lighting) -->
+        <div id="portraitLightingDock" class="portrait-lighting-dock hidden" aria-label="Pencahayaan Potret">
+          <div id="portraitLightingLabel" class="portrait-lighting-label">CAHAYA ALAMI</div>
+          <div id="portraitLightingCarousel" class="portrait-lighting-carousel" role="radiogroup" aria-label="Efek Pencahayaan Potret">
+            <div id="portraitLightingTrack" class="portrait-lighting-track">
+              <!-- 1. Cahaya Alami -->
+              <button type="button" class="pl-item active" data-lighting="natural" data-label="CAHAYA ALAMI" aria-label="Cahaya Alami">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" />
+                  <circle cx="12" cy="12" r="3.2" />
+                </svg>
+              </button>
+
+              <!-- 2. Cahaya Studio -->
+              <button type="button" class="pl-item" data-lighting="studio" data-label="CAHAYA STUDIO" aria-label="Cahaya Studio">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <circle cx="12" cy="12" r="8" />
+                  <circle cx="12" cy="10" r="3" />
+                  <path d="M7.5 17.5a5 5 0 0 1 9 0" />
+                </svg>
+              </button>
+
+              <!-- 3. Cahaya Kontur -->
+              <button type="button" class="pl-item" data-lighting="contour" data-label="CAHAYA KONTUR" aria-label="Cahaya Kontur">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <circle cx="12" cy="12" r="8" />
+                  <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" fill-opacity="0.35" stroke="none" />
+                  <circle cx="12" cy="12" r="4" />
+                </svg>
+              </button>
+
+              <!-- 4. Cahaya Panggung -->
+              <button type="button" class="pl-item" data-lighting="stage" data-label="CAHAYA PANGGUNG" aria-label="Cahaya Panggung">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <circle cx="12" cy="12" r="8.5" fill="#000000" />
+                  <circle cx="12" cy="10.2" r="2.7" fill="currentColor" stroke="none" />
+                  <path d="M7.5 17.2a4.8 4.8 0 0 1 9 0" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
+
+              <!-- 5. Panggung Mono -->
+              <button type="button" class="pl-item" data-lighting="stage-mono" data-label="PANGGUNG MONO" aria-label="Panggung Mono">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <circle cx="12" cy="12" r="8.5" fill="#000000" />
+                  <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" fill-opacity="0.22" stroke="none" />
+                  <circle cx="12" cy="10.2" r="2.7" fill="currentColor" stroke="none" />
+                  <path d="M7.5 17.2a4.8 4.8 0 0 1 9 0" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
+
+              <!-- 6. Cahaya High-Key Mono -->
+              <button type="button" class="pl-item" data-lighting="highkey-mono" data-label="CAHAYA HIGH-KEY MONO" aria-label="Cahaya High-Key Mono">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <circle cx="12" cy="12" r="8.5" fill="#ffffff" stroke="#ffffff" />
+                  <circle cx="12" cy="10.2" r="2.7" fill="#1c1c1e" stroke="none" />
+                  <path d="M7.5 17.2a4.8 4.8 0 0 1 9 0" fill="#1c1c1e" stroke="none" />
+                </svg>
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- Pill Pilihan Flash (Off • Auto • Nyala/Kedip) -->
