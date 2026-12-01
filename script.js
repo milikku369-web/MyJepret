@@ -39,6 +39,13 @@
     </svg>`
   };
 
+  const TIMER_ICON_OFF = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+    <circle cx="12" cy="13" r="7.5" stroke="currentColor" stroke-width="1.9"/>
+    <path d="M9.5 3.2H14.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M12 3.2V5.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M12 13L15.2 9.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </svg>`;
+
   const dom = {
     retinaFlashOverlay: document.getElementById('retinaFlashOverlay'),
     cameraShell: document.getElementById('cameraShell'),
@@ -49,6 +56,9 @@
     videoTimerText: document.getElementById('videoTimerText'),
     btnPortraitAperture: document.getElementById('btnPortraitAperture'),
     apertureLabel: document.getElementById('apertureLabel'),
+    btnTimer: document.getElementById('btnTimer'),
+    timerPickerTray: document.getElementById('timerPickerTray'),
+    timerOptBtns: Array.from(document.querySelectorAll('.timer-opt-btn')),
     btnRatio: document.getElementById('btnRatio'),
     ratioLabel: document.getElementById('ratioLabel'),
     btnLiveToggle: document.getElementById('btnLiveToggle'),
@@ -60,6 +70,8 @@
     lensTransitionCanvas: document.getElementById('lensTransitionCanvas'),
     modeBlurOverlay: document.getElementById('modeBlurOverlay'),
     cameraGridOverlay: document.getElementById('cameraGridOverlay'),
+    countdownOverlay: document.getElementById('countdownOverlay'),
+    countdownNumber: document.getElementById('countdownNumber'),
     portraitDepthOverlay: document.getElementById('portraitDepthOverlay'),
     focusRing: document.getElementById('focusRing'),
     focusSunIcon: document.getElementById('focusSunIcon'),
@@ -216,6 +228,9 @@
 
     cameraMode: 'photo',
     flashMode: 'off',
+    timerSeconds: 0, // 0 | 2 | 5 | 10
+    isCountdownRunning: false,
+    countdownTimerId: null,
     liveEnabled: false,
     aspectRatio: '3:4',
 
@@ -310,6 +325,20 @@
       if (audioCtx.state === 'suspended') audioCtx.resume();
 
       const now = audioCtx.currentTime;
+
+      if (kind === 'timer-tick' || kind === 'timer-final') {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(kind === 'timer-final' ? 1046.5 : 784, now);
+        gain.gain.setValueAtTime(0.14, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.095);
+        return;
+      }
 
       if (kind === 'video-start' || kind === 'video-stop') {
         const osc = audioCtx.createOscillator();
@@ -1730,6 +1759,7 @@
 
   function switchCameraMode(mode, { animateBlur = true } = {}) {
     if (state.isRecordingVideo || state.isCapturing) return;
+    if (state.isCountdownRunning) cancelCountdownTimer();
     const prevMode = state.cameraMode;
     if (animateBlur && prevMode !== mode) {
       triggerModeBlurTransition();
@@ -1749,6 +1779,7 @@
     if (dom.cameraShell) dom.cameraShell.dataset.cameraMode = mode;
     dom.viewfinderStage.dataset.cameraMode = mode;
     dom.btnShutter.dataset.mode = mode;
+    closeTimerPicker();
 
     if (!state.isRecordingVideo) {
       dom.videoTimerPill.classList.add('hidden');
@@ -1759,6 +1790,7 @@
       dom.portraitDepthOverlay.classList.remove('hidden');
       if (dom.portraitLightingDock) dom.portraitLightingDock.classList.remove('hidden');
       if (dom.btnPortraitAperture) dom.btnPortraitAperture.classList.remove('hidden');
+      if (dom.btnTimer) dom.btnTimer.classList.remove('hidden');
       dom.btnRatio.classList.remove('hidden');
       dom.btnLiveToggle.classList.remove('hidden');
       updatePortraitApertureUI();
@@ -1771,6 +1803,7 @@
       if (dom.portraitLightingDock) dom.portraitLightingDock.classList.add('hidden');
       if (dom.btnPortraitAperture) dom.btnPortraitAperture.classList.add('hidden');
       if (dom.apertureSliderTray) dom.apertureSliderTray.classList.add('hidden');
+      if (dom.btnTimer) dom.btnTimer.classList.add('hidden');
       dom.videoTimerText.textContent = '00:00';
       dom.btnRatio.classList.add('hidden');
       dom.btnLiveToggle.classList.add('hidden');
@@ -1780,6 +1813,7 @@
       if (dom.portraitLightingDock) dom.portraitLightingDock.classList.add('hidden');
       if (dom.btnPortraitAperture) dom.btnPortraitAperture.classList.add('hidden');
       if (dom.apertureSliderTray) dom.apertureSliderTray.classList.add('hidden');
+      if (dom.btnTimer) dom.btnTimer.classList.remove('hidden');
       dom.btnRatio.classList.remove('hidden');
       dom.btnLiveToggle.classList.remove('hidden');
     }
@@ -1919,7 +1953,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Pembukaan Kamera Full HD Seimbang & Kontrol UI Tombol Flash Bulat
+  // 4. Pembukaan Kamera Full HD Seimbang & Kontrol UI Tombol Flash Bulat & Timer
   // --------------------------------------------------------------------------
   function stopCurrentStream() {
     stopPortraitPreviewLoop();
@@ -1951,6 +1985,82 @@
       btn.classList.toggle('active', btn.dataset.flashVal === newMode);
     });
     updateFlashButtonAvailability();
+  }
+
+  function setTimerSecondsUI(seconds) {
+    const val = Number(seconds) || 0;
+    state.timerSeconds = val;
+    if (!dom.btnTimer) return;
+
+    dom.btnTimer.dataset.timer = String(val);
+    if (val > 0) {
+      dom.btnTimer.classList.add('active');
+      dom.btnTimer.innerHTML = `<span class="circle-btn-text">${val}d</span>`;
+    } else {
+      dom.btnTimer.classList.remove('active');
+      dom.btnTimer.innerHTML = TIMER_ICON_OFF;
+    }
+
+    dom.timerOptBtns.forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.timerVal) === val);
+    });
+  }
+
+  function closeTimerPicker() {
+    if (dom.timerPickerTray) {
+      dom.timerPickerTray.classList.add('hidden');
+    }
+  }
+
+  function cancelCountdownTimer() {
+    if (state.countdownTimerId) {
+      clearTimeout(state.countdownTimerId);
+      state.countdownTimerId = null;
+    }
+    state.isCountdownRunning = false;
+    if (dom.countdownOverlay) {
+      dom.countdownOverlay.classList.add('hidden');
+      dom.countdownOverlay.setAttribute('aria-hidden', 'true');
+    }
+    if (dom.btnShutter) {
+      dom.btnShutter.classList.remove('counting');
+    }
+  }
+
+  function startCountdownBeforeCapture(seconds) {
+    if (state.isCountdownRunning || state.isCapturing) return;
+    state.isCountdownRunning = true;
+    if (dom.btnShutter) dom.btnShutter.classList.add('counting');
+    if (dom.countdownOverlay) {
+      dom.countdownOverlay.classList.remove('hidden');
+      dom.countdownOverlay.setAttribute('aria-hidden', 'false');
+    }
+
+    let remaining = seconds;
+    const stepCountdown = () => {
+      if (!state.isCountdownRunning) return;
+
+      if (remaining <= 0) {
+        cancelCountdownTimer();
+        handlePhotoOrPortraitCapture();
+        return;
+      }
+
+      if (dom.countdownNumber) {
+        dom.countdownNumber.textContent = String(remaining);
+        dom.countdownNumber.style.animation = 'none';
+        void dom.countdownNumber.offsetWidth;
+        dom.countdownNumber.style.animation = '';
+      }
+
+      triggerHaptic(remaining === 1 ? 22 : 10);
+      playShutterAudioEffect(remaining === 1 ? 'timer-final' : 'timer-tick');
+
+      remaining -= 1;
+      state.countdownTimerId = setTimeout(stepCountdown, 1000);
+    };
+
+    stepCountdown();
   }
 
   function updateFlashButtonAvailability() {
@@ -2571,6 +2681,7 @@
   async function startVideoRecording() {
     if (!state.stream || state.isRecordingVideo) return;
     dom.flashPickerTray.classList.add('hidden');
+    closeTimerPicker();
     triggerHaptic(18);
     playShutterAudioEffect('video-start');
 
@@ -2695,6 +2806,7 @@
   async function handlePhotoOrPortraitCapture() {
     if (state.isCapturing) return;
     dom.flashPickerTray.classList.add('hidden');
+    closeTimerPicker();
     triggerHaptic(18);
     playShutterAudioEffect('photo');
     state.isCapturing = true;
@@ -3135,6 +3247,7 @@
           !e.target.closest('button') &&
           !e.target.closest('#zoomSliderTray') &&
           !e.target.closest('#flashPickerTray') &&
+          !e.target.closest('#timerPickerTray') &&
           !e.target.closest('#portraitLightingDock')
         ) {
           vfLongPressTimer = setTimeout(() => {
@@ -3261,6 +3374,7 @@
       e.stopPropagation();
       if (dom.btnFlash.disabled) return;
       triggerHaptic(10);
+      closeTimerPicker();
       dom.flashPickerTray.classList.toggle('hidden');
     });
 
@@ -3275,6 +3389,28 @@
         dom.flashPickerTray.classList.add('hidden');
       });
     });
+
+    if (dom.btnTimer && dom.timerPickerTray) {
+      dom.btnTimer.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (state.cameraMode === 'video') return;
+        triggerHaptic(10);
+        dom.flashPickerTray.classList.add('hidden');
+        dom.timerPickerTray.classList.toggle('hidden');
+      });
+
+      dom.timerOptBtns.forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          triggerHaptic(10);
+          const chosenSec = Number(btn.dataset.timerVal);
+          if (!Number.isNaN(chosenSec)) {
+            setTimerSecondsUI(chosenSec);
+          }
+          closeTimerPicker();
+        });
+      });
+    }
 
     dom.btnLiveToggle.addEventListener('click', () => {
       triggerHaptic(10);
@@ -3300,6 +3436,7 @@
       if (state.isRecordingVideo) return;
       triggerHaptic(10);
       dom.flashPickerTray.classList.add('hidden');
+      closeTimerPicker();
       dom.settingsModal.classList.remove('hidden');
     });
 
@@ -3349,8 +3486,10 @@
 
     dom.btnFlipCamera.addEventListener('click', async () => {
       if (state.isRecordingVideo) return;
+      if (state.isCountdownRunning) cancelCountdownTimer();
       triggerHaptic(12);
       dom.flashPickerTray.classList.add('hidden');
+      closeTimerPicker();
       state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
       await startCamera({
         deviceId: state.facingMode === 'environment' ? state.mainRearDeviceId : null,
@@ -3363,6 +3502,10 @@
         dom.flashPickerTray.classList.add('hidden');
         return;
       }
+      if (dom.timerPickerTray && !dom.timerPickerTray.classList.contains('hidden') && !e.target.closest('#timerPickerTray')) {
+        closeTimerPicker();
+        return;
+      }
       if (vfLongPressTriggered) {
         vfLongPressTriggered = false;
         return;
@@ -3371,6 +3514,7 @@
         e.target.closest('button') ||
         e.target.closest('#zoomSliderTray') ||
         e.target.closest('#flashPickerTray') ||
+        e.target.closest('#timerPickerTray') ||
         e.target.closest('#portraitLightingDock')
       ) {
         return;
@@ -3379,9 +3523,23 @@
     });
 
     dom.btnShutter.addEventListener('click', () => {
+      dom.flashPickerTray.classList.add('hidden');
+      closeTimerPicker();
+
       if (state.cameraMode === 'video') {
         if (state.isRecordingVideo) stopVideoRecording();
         else startVideoRecording();
+        return;
+      }
+
+      if (state.isCountdownRunning) {
+        cancelCountdownTimer();
+        triggerHaptic(14);
+        return;
+      }
+
+      if (state.timerSeconds > 0) {
+        startCountdownBeforeCapture(state.timerSeconds);
       } else {
         handlePhotoOrPortraitCapture();
       }
@@ -3399,6 +3557,7 @@
 
     dom.btnLastPhoto.addEventListener('click', () => {
       if (state.isRecordingVideo || state.isCapturing) return;
+      if (state.isCountdownRunning) cancelCountdownTimer();
       triggerHaptic(10);
       stopCurrentStream();
       dom.previewModal.classList.remove('hidden');
@@ -3476,6 +3635,7 @@
     loadCameraSettings();
     await loadAllMediaFromLocalGallery();
     setFlashModeUI('off');
+    setTimerSecondsUI(0);
     setPortraitLightingMode('natural', { haptic: false });
     dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
     switchCameraMode('photo', { animateBlur: false });
