@@ -1320,7 +1320,6 @@
       sh = zoomedSh;
     }
 
-    // Resolusi tinggi untuk blur optik halus (tidak mengecilkan gambar jadi kotak-kotak)
     const blurStrength = getPortraitBlurFactor();
     const midLongSide = 480;
     const midW = tw >= th ? midLongSide : Math.max(180, Math.round(midLongSide * targetAspect));
@@ -1331,30 +1330,29 @@
       bokehMidCanvas.height = midH;
     }
 
-    // Radius blur Gaussian dalam piksel yang proporsional dengan ukuran kanvas
     const blurPx = Math.max(2, Math.round((2 + blurStrength * 14) * (tw / 480)));
 
     return { vid, srcW, srcH, sx, sy, sw, sh, midW, midH, blurPx };
   }
 
-  function punchOpticalFocusZone(targetCtx, tw, th, isMirrored) {
+  function punchOpticalFocusZone(targetCtx, tw, th, isMirrored, isStageSpotlight = false) {
     const rawFx = state.focusVisible ? state.lastFocusNorm.x : 0.5;
     const fx = (isMirrored ? 1 - rawFx : rawFx) * tw;
-    const fy = (state.focusVisible ? state.lastFocusNorm.y : 0.48) * th;
+    const fy = (state.focusVisible ? state.lastFocusNorm.y : 0.46) * th;
 
     const minDim = Math.min(tw, th);
-    const innerRadius = minDim * 0.25;
-    const outerRadius = minDim * 0.64;
+    const innerRadius = isStageSpotlight ? minDim * 0.28 : minDim * 0.25;
+    const outerRadius = isStageSpotlight ? minDim * 0.56 : minDim * 0.64;
 
     targetCtx.save();
     targetCtx.globalCompositeOperation = 'destination-out';
     targetCtx.translate(fx, fy);
-    targetCtx.scale(0.92, 1.15);
+    targetCtx.scale(isStageSpotlight ? 0.90 : 0.92, isStageSpotlight ? 1.18 : 1.15);
 
     const grad = targetCtx.createRadialGradient(0, 0, innerRadius, 0, 0, outerRadius);
     grad.addColorStop(0.0, 'rgba(0, 0, 0, 1)');
-    grad.addColorStop(0.45, 'rgba(0, 0, 0, 0.96)');
-    grad.addColorStop(0.78, 'rgba(0, 0, 0, 0.45)');
+    grad.addColorStop(isStageSpotlight ? 0.52 : 0.45, 'rgba(0, 0, 0, 0.96)');
+    grad.addColorStop(isStageSpotlight ? 0.82 : 0.78, 'rgba(0, 0, 0, 0.42)');
     grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
 
     targetCtx.fillStyle = grad;
@@ -1364,7 +1362,6 @@
     targetCtx.restore();
   }
 
-  // Filter penyesuaian tonal subjek untuk masing-masing efek Portrait Lighting
   function getSubjectLightingFilter(lightingMode) {
     switch (lightingMode) {
       case 'studio':
@@ -1383,7 +1380,6 @@
     }
   }
 
-  // Terapkan gradasi bayangan kontur lembut pada subjek untuk efek Cahaya Kontur
   function applyContourSubjectShading(ctx, tw, th, isMirrored) {
     const rawFx = state.focusVisible ? state.lastFocusNorm.x : 0.5;
     const fx = (isMirrored ? 1 - rawFx : rawFx) * tw;
@@ -1417,7 +1413,6 @@
     const lighting = state.portraitLighting;
     const isSolidBackdrop = lighting === 'stage' || lighting === 'stage-mono' || lighting === 'highkey-mono';
 
-    // Terapkan efek cahaya langsung pada video native kamera agar subjek 100% tajam tanpa pecah
     const lightingFilter = getSubjectLightingFilter(lighting);
     const expBrightness = (!state.focusCaps.exposureRange && Math.abs(state.exposureBias) >= 0.02)
       ? `brightness(${(1 + state.exposureBias * 0.45).toFixed(3)}) `
@@ -1458,7 +1453,7 @@
       }
     }
 
-    // 2. Lubangi area subjek agar video native kamera yang tajam terlihat langsung di atas latar belakang
+    // 2. Lubangi area subjek agar video native kamera terlihat tajam di atas latar belakang
     if (state.hasValidPersonMask && segFeatherCanvas.width) {
       const scaleX = segFeatherCanvas.width / srcW;
       const scaleY = segFeatherCanvas.height / srcH;
@@ -1482,8 +1477,9 @@
         th + expandY * 2
       );
       targetCtx.restore();
-    } else if (!isSolidBackdrop) {
-      punchOpticalFocusZone(targetCtx, tw, th, isMirrored);
+    } else {
+      // Tetap buka zona sorotan optik di titik fokus saat memotret benda/non-wajah agar tidak blank
+      punchOpticalFocusZone(targetCtx, tw, th, isMirrored, isSolidBackdrop);
     }
 
     targetCtx.restore();
@@ -1581,23 +1577,23 @@
       portraitFgCtx.restore();
 
       targetCtx.drawImage(portraitFgCanvas, 0, 0, tw, th);
-    } else if (!isSolidBackdrop) {
+    } else {
       const rawFx = state.focusVisible ? state.lastFocusNorm.x : 0.5;
       const fx = (isMirroredCapture ? 1 - rawFx : rawFx) * tw;
-      const fy = (state.focusVisible ? state.lastFocusNorm.y : 0.48) * th;
+      const fy = (state.focusVisible ? state.lastFocusNorm.y : 0.46) * th;
       const minDim = Math.min(tw, th);
-      const innerRadius = minDim * 0.25;
-      const outerRadius = minDim * 0.64;
+      const innerRadius = isSolidBackdrop ? minDim * 0.28 : minDim * 0.25;
+      const outerRadius = isSolidBackdrop ? minDim * 0.56 : minDim * 0.64;
 
       portraitFgCtx.save();
       portraitFgCtx.globalCompositeOperation = 'destination-in';
       portraitFgCtx.translate(fx, fy);
-      portraitFgCtx.scale(0.92, 1.15);
+      portraitFgCtx.scale(isSolidBackdrop ? 0.90 : 0.92, isSolidBackdrop ? 1.18 : 1.15);
 
       const grad = portraitFgCtx.createRadialGradient(0, 0, innerRadius, 0, 0, outerRadius);
       grad.addColorStop(0.0, 'rgba(0, 0, 0, 1)');
-      grad.addColorStop(0.45, 'rgba(0, 0, 0, 0.96)');
-      grad.addColorStop(0.78, 'rgba(0, 0, 0, 0.45)');
+      grad.addColorStop(isSolidBackdrop ? 0.52 : 0.45, 'rgba(0, 0, 0, 0.96)');
+      grad.addColorStop(isSolidBackdrop ? 0.82 : 0.78, 'rgba(0, 0, 0, 0.42)');
       grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
 
       portraitFgCtx.fillStyle = grad;
@@ -1651,7 +1647,6 @@
           updateSegmentationMaskFromVideo(now);
         }
 
-        // Resolusi tinggi (640px) agar masker potongan pinggir subjek mulus tanpa bergerigi
         const maxPreviewSide = 640;
         const stageRatio = (stage.clientWidth || 3) / (stage.clientHeight || 4);
         const targetW = stageRatio >= 1 ? maxPreviewSide : Math.round(maxPreviewSide * stageRatio);
