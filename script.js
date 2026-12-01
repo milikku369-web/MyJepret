@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Bokeh
+   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting
    ========================================================================== */
 
 (() => {
@@ -15,6 +15,15 @@
   const MEDIAPIPE_WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
   const SELFIE_SEGMENTER_MODEL_URL =
     'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
+
+  const PORTRAIT_LIGHTING_MODES = [
+    { id: 'natural', label: 'CAHAYA ALAMI' },
+    { id: 'studio', label: 'CAHAYA STUDIO' },
+    { id: 'contour', label: 'CAHAYA KONTUR' },
+    { id: 'stage', label: 'CAHAYA PANGGUNG' },
+    { id: 'stage-mono', label: 'PANGGUNG MONO' },
+    { id: 'highkey-mono', label: 'CAHAYA HIGH-KEY MONO' }
+  ];
 
   const FLASH_ICONS = {
     off: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none">
@@ -58,7 +67,13 @@
     aeAfLockBadge: document.getElementById('aeAfLockBadge'),
     lensStatusBadge: document.getElementById('lensStatusBadge'),
     recBufferBadge: document.getElementById('recBufferBadge'),
-    portraitLightingBadge: document.getElementById('portraitLightingBadge'),
+
+    // Portrait Lighting Carousel Elements
+    portraitLightingDock: document.getElementById('portraitLightingDock'),
+    portraitLightingLabel: document.getElementById('portraitLightingLabel'),
+    portraitLightingCarousel: document.getElementById('portraitLightingCarousel'),
+    portraitLightingTrack: document.getElementById('portraitLightingTrack'),
+    plItems: Array.from(document.querySelectorAll('.pl-item')),
 
     apertureSliderTray: document.getElementById('apertureSliderTray'),
     apertureSliderValue: document.getElementById('apertureSliderValue'),
@@ -150,6 +165,10 @@
   const portraitFgCanvas = document.createElement('canvas');
   const portraitFgCtx = portraitFgCanvas.getContext('2d');
 
+  // Kanvas bantuan efek pencahayaan subjek pada preview
+  const lightingFxCanvas = document.createElement('canvas');
+  const lightingFxCtx = lightingFxCanvas.getContext('2d');
+
   let segImageDataCache = null;
   let audioCtx = null;
   let modeBlurTimer = null;
@@ -172,8 +191,9 @@
     zoomAnimRaf: null,
     zoomTrayHideTimer: null,
 
-    // Smart Subject + Optical Focus Depth Bokeh
+    // Smart Subject + Optical Focus Depth Bokeh + Portrait Lighting
     portraitAperture: 2.8, // f/1.4 (blur lembut kuat) .. f/8.0 (blur halus tipis)
+    portraitLighting: 'natural', // 'natural' | 'studio' | 'contour' | 'stage' | 'stage-mono' | 'highkey-mono'
     segmenter: null,
     segmenterLoading: false,
     segmenterReady: false,
@@ -1081,7 +1101,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0E. Smart Subject + Optical Focus Depth Bokeh (Alami Untuk Orang, Tangan & Objek)
+  // 0E. Smart Subject + Optical Focus Depth Bokeh + 6 Efek Portrait Lighting
   // --------------------------------------------------------------------------
   function getPortraitBlurFactor() {
     // 0.0 (f/8.0 blur sangat halus) .. 1.0 (f/1.4 blur optik lembut)
@@ -1090,13 +1110,52 @@
     return Math.pow(t, 1.15);
   }
 
+  function getPortraitLightingLabel(lightingId = state.portraitLighting) {
+    const found = PORTRAIT_LIGHTING_MODES.find((m) => m.id === lightingId);
+    return found ? found.label : 'CAHAYA ALAMI';
+  }
+
+  function centerActivePortraitLightingItem() {
+    if (!dom.portraitLightingCarousel || !dom.portraitLightingTrack) return;
+    const activeBtn =
+      dom.plItems.find((b) => b.classList.contains('active')) || dom.plItems[0];
+    if (!activeBtn) return;
+
+    const carouselCenter = dom.portraitLightingCarousel.clientWidth / 2;
+    const itemCenter = activeBtn.offsetLeft + activeBtn.offsetWidth / 2;
+    if (carouselCenter > 0 && itemCenter > 0) {
+      const shiftX = Math.round((carouselCenter - itemCenter) * 10) / 10;
+      dom.portraitLightingTrack.style.transform = `translate3d(${shiftX}px, 0, 0)`;
+    }
+  }
+
+  function setPortraitLightingMode(lightingId, { haptic = true } = {}) {
+    const valid = PORTRAIT_LIGHTING_MODES.some((m) => m.id === lightingId) ? lightingId : 'natural';
+    if (haptic && state.portraitLighting !== valid) {
+      triggerHaptic(10);
+    }
+    state.portraitLighting = valid;
+
+    dom.plItems.forEach((btn) => {
+      const isSelected = btn.dataset.lighting === valid;
+      btn.classList.toggle('active', isSelected);
+      btn.setAttribute('aria-checked', String(isSelected));
+    });
+
+    updatePortraitApertureUI();
+    centerActivePortraitLightingItem();
+    requestAnimationFrame(centerActivePortraitLightingItem);
+  }
+
   function updatePortraitApertureUI() {
     const label = `ƒ${state.portraitAperture.toFixed(1)}`;
+    const lightingTitle = getPortraitLightingLabel();
     if (dom.apertureLabel) dom.apertureLabel.textContent = label;
     if (dom.apertureSliderValue) dom.apertureSliderValue.textContent = label;
     if (dom.apertureRangeInput) dom.apertureRangeInput.value = state.portraitAperture.toFixed(1);
-    if (dom.portraitLightingBadge) {
-      dom.portraitLightingBadge.textContent = `CAHAYA ALAMI • ${label}`;
+    if (dom.portraitLightingLabel) {
+      dom.portraitLightingLabel.textContent =
+        state.portraitLighting === 'natural' ? `${lightingTitle} • ${label}` : lightingTitle;
     }
   }
 
@@ -1140,9 +1199,6 @@
     }
   }
 
-  // Evaluasi apakah benar-benar ada sosok manusia utuh (wajah/badan) dengan keyakinan tinggi.
-  // Jika hanya tangan atau benda, kembalikan false agar beralih ke Optical Focus Depth Bokeh
-  // sehingga tangan/benda tidak pernah terpotong aneh atau bercak-bercak.
   function updateSegmentationMaskFromVideo(timestampMs) {
     if (!state.segmenterReady || !state.segmenter) {
       state.hasValidPersonMask = false;
@@ -1185,7 +1241,6 @@
       for (let i = 0; i < totalPixels; i++) {
         const c = conf[i];
         let alpha = 0;
-        // Ambang rendah (0.24) agar jari/tangan milik sosok orang tetap ikut terlindungi
         if (c > 0.24) {
           if (c >= 0.62) {
             alpha = 255;
@@ -1208,7 +1263,6 @@
       if (typeof maskObj.close === 'function') maskObj.close();
       if (typeof result.close === 'function') result.close();
 
-      // Harus minimal 12% area frame dan rata-rata kepercayaan tinggi (sosok manusia nyata, bukan hanya tangan)
       const areaRatio = solidPersonPixels / totalPixels;
       const avgConf = solidPersonPixels > 0 ? highConfSum / solidPersonPixels : 0;
       if (areaRatio < 0.12 || areaRatio > 0.88 || avgConf < 0.78) {
@@ -1218,20 +1272,17 @@
 
       segMaskCtx.putImageData(segImageDataCache, 0, 0);
 
-      // Dilasi & feathering multi-pass lembut (4-arah offset + bilinear blur) agar tidak ada bercak di jari/tangan
       const qW = Math.max(24, mw >> 2);
       const qH = Math.max(24, mh >> 2);
       segFeatherCtx.clearRect(0, 0, mw, mh);
       segFeatherCtx.imageSmoothingEnabled = true;
       segFeatherCtx.imageSmoothingQuality = 'high';
 
-      // Perlebar masker sedikit ke luar (±1.5px) supaya garis tepi halus & natural
       segFeatherCtx.drawImage(segMaskCanvas, -1.5, 0, mw, mh);
       segFeatherCtx.drawImage(segMaskCanvas, 1.5, 0, mw, mh);
       segFeatherCtx.drawImage(segMaskCanvas, 0, -1.5, mw, mh);
       segFeatherCtx.drawImage(segMaskCanvas, 0, 1.5, mw, mh);
 
-      // Haluskan transisi gradasi tepi
       segMaskCtx.clearRect(0, 0, mw, mh);
       segMaskCtx.imageSmoothingEnabled = true;
       segMaskCtx.imageSmoothingQuality = 'high';
@@ -1273,7 +1324,6 @@
       sh = zoomedSh;
     }
 
-    // Kurva blur lembut & natural (tidak ekstrem hingga merusak tepi objek)
     const blurStrength = getPortraitBlurFactor();
     const tinyLongSide = Math.round(160 - blurStrength * 92); // 160px (tipis) -> 68px (lembut creamy)
     const midLongSide = Math.round(tinyLongSide * 2.0);
@@ -1294,8 +1344,6 @@
     return { vid, srcW, srcH, sx, sy, sw, sh, tinyW, tinyH, midW, midH };
   }
 
-  // Lubangi area fokus optik (Optical Depth-of-Field) secara gradasi elips lembut
-  // sehingga tangan, produk, atau benda di titik fokus tetap 100% tajam tanpa terpotong aneh
   function punchOpticalFocusZone(targetCtx, tw, th, isMirrored) {
     const rawFx = state.focusVisible ? state.lastFocusNorm.x : 0.5;
     const fx = (isMirrored ? 1 - rawFx : rawFx) * tw;
@@ -1307,7 +1355,6 @@
 
     targetCtx.save();
     targetCtx.globalCompositeOperation = 'destination-out';
-    // Sedikit memanjang vertikal mengikuti proporsi tangan/subjek
     targetCtx.translate(fx, fy);
     targetCtx.scale(0.92, 1.15);
 
@@ -1324,7 +1371,47 @@
     targetCtx.restore();
   }
 
-  // Pratinjau Real-Time Tersinkron Per-Frame Video (Zero Ghosting + Natural Transition)
+  // Filter penyesuaian tonal subjek untuk masing-masing efek Portrait Lighting
+  function getSubjectLightingFilter(lightingMode) {
+    switch (lightingMode) {
+      case 'studio':
+        return 'brightness(1.13) contrast(1.05) saturate(1.04)';
+      case 'contour':
+        return 'brightness(1.02) contrast(1.26) saturate(0.92)';
+      case 'stage':
+        return 'brightness(1.06) contrast(1.18) saturate(1.03)';
+      case 'stage-mono':
+        return 'grayscale(1) brightness(1.08) contrast(1.34)';
+      case 'highkey-mono':
+        return 'grayscale(1) brightness(1.22) contrast(1.16)';
+      case 'natural':
+      default:
+        return 'none';
+    }
+  }
+
+  // Terapkan gradasi bayangan kontur lembut pada subjek untuk efek Cahaya Kontur
+  function applyContourSubjectShading(ctx, tw, th, isMirrored) {
+    const rawFx = state.focusVisible ? state.lastFocusNorm.x : 0.5;
+    const fx = (isMirrored ? 1 - rawFx : rawFx) * tw;
+    const fy = (state.focusVisible ? state.lastFocusNorm.y : 0.46) * th;
+    const minDim = Math.min(tw, th);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    const grad = ctx.createRadialGradient(
+      fx, fy, minDim * 0.14,
+      fx, fy, Math.max(tw, th) * 0.58
+    );
+    grad.addColorStop(0.0, 'rgba(255, 255, 255, 1)');
+    grad.addColorStop(0.55, 'rgba(232, 232, 236, 1)');
+    grad.addColorStop(1.0, 'rgba(148, 148, 156, 1)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, tw, th);
+    ctx.restore();
+  }
+
+  // Pratinjau Real-Time Tersinkron Per-Frame Video untuk semua 6 Efek Portrait Lighting
   function renderPortraitPreviewOverlay(targetCanvas, targetCtx) {
     const tw = targetCanvas.width;
     const th = targetCanvas.height;
@@ -1334,34 +1421,123 @@
     if (!vid || vid.readyState < 2) return false;
 
     const isMirrored = state.facingMode === 'user';
-
-    bokehMidCtx.imageSmoothingEnabled = true;
-    bokehMidCtx.imageSmoothingQuality = 'low';
-    bokehTinyCtx.imageSmoothingEnabled = true;
-    bokehTinyCtx.imageSmoothingQuality = 'low';
-
-    bokehMidCtx.save();
-    if (isMirrored) {
-      bokehMidCtx.translate(midW, 0);
-      bokehMidCtx.scale(-1, 1);
-    }
-    bokehMidCtx.drawImage(vid, sx, sy, sw, sh, 0, 0, midW, midH);
-    bokehMidCtx.restore();
-
-    bokehTinyCtx.drawImage(bokehMidCanvas, 0, 0, tinyW, tinyH);
-    bokehMidCtx.drawImage(bokehTinyCanvas, 0, 0, midW, midH);
+    const lighting = state.portraitLighting;
+    const isSolidBackdrop = lighting === 'stage' || lighting === 'stage-mono' || lighting === 'highkey-mono';
 
     targetCtx.save();
     targetCtx.globalCompositeOperation = 'source-over';
     targetCtx.clearRect(0, 0, tw, th);
-    targetCtx.globalAlpha = 0.88;
-    targetCtx.imageSmoothingEnabled = true;
-    targetCtx.imageSmoothingQuality = 'medium';
-    targetCtx.drawImage(bokehMidCanvas, 0, 0, tw, th);
-    targetCtx.globalAlpha = 1.0;
 
+    // 1. Gambar Latar Belakang sesuai efek Portrait Lighting
+    if (isSolidBackdrop) {
+      targetCtx.fillStyle = lighting === 'highkey-mono' ? '#f7f7f8' : '#000000';
+      targetCtx.fillRect(0, 0, tw, th);
+    } else {
+      bokehMidCtx.imageSmoothingEnabled = true;
+      bokehMidCtx.imageSmoothingQuality = 'low';
+      bokehTinyCtx.imageSmoothingEnabled = true;
+      bokehTinyCtx.imageSmoothingQuality = 'low';
+
+      bokehMidCtx.save();
+      if (isMirrored) {
+        bokehMidCtx.translate(midW, 0);
+        bokehMidCtx.scale(-1, 1);
+      }
+      bokehMidCtx.drawImage(vid, sx, sy, sw, sh, 0, 0, midW, midH);
+      bokehMidCtx.restore();
+
+      bokehTinyCtx.drawImage(bokehMidCanvas, 0, 0, tinyW, tinyH);
+      bokehMidCtx.drawImage(bokehTinyCanvas, 0, 0, midW, midH);
+
+      targetCtx.globalAlpha = 0.88;
+      targetCtx.imageSmoothingEnabled = true;
+      targetCtx.imageSmoothingQuality = 'medium';
+      targetCtx.drawImage(bokehMidCanvas, 0, 0, tw, th);
+      targetCtx.globalAlpha = 1.0;
+
+      if (lighting === 'contour') {
+        targetCtx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+        targetCtx.fillRect(0, 0, tw, th);
+      }
+    }
+
+    // 2. Untuk mode non-natural, gambar lapisan subjek yang sudah diberi pencahayaan studio/kontur/mono
+    if (lighting !== 'natural') {
+      if (lightingFxCanvas.width !== tw || lightingFxCanvas.height !== th) {
+        lightingFxCanvas.width = tw;
+        lightingFxCanvas.height = th;
+      }
+      lightingFxCtx.save();
+      lightingFxCtx.clearRect(0, 0, tw, th);
+      lightingFxCtx.filter = getSubjectLightingFilter(lighting);
+      if (isMirrored) {
+        lightingFxCtx.translate(tw, 0);
+        lightingFxCtx.scale(-1, 1);
+      }
+      lightingFxCtx.drawImage(vid, sx, sy, sw, sh, 0, 0, tw, th);
+      lightingFxCtx.restore();
+
+      if (lighting === 'contour') {
+        applyContourSubjectShading(lightingFxCtx, tw, th, isMirrored);
+      }
+
+      // Potong bentuk subjek pada lightingFxCanvas
+      if (state.hasValidPersonMask && segFeatherCanvas.width) {
+        const scaleX = segFeatherCanvas.width / srcW;
+        const scaleY = segFeatherCanvas.height / srcH;
+        lightingFxCtx.save();
+        lightingFxCtx.globalCompositeOperation = 'destination-in';
+        if (isMirrored) {
+          lightingFxCtx.translate(tw, 0);
+          lightingFxCtx.scale(-1, 1);
+        }
+        const expandX = tw * 0.012;
+        const expandY = th * 0.012;
+        lightingFxCtx.drawImage(
+          segFeatherCanvas,
+          sx * scaleX,
+          sy * scaleY,
+          sw * scaleX,
+          sh * scaleY,
+          -expandX,
+          -expandY,
+          tw + expandX * 2,
+          th + expandY * 2
+        );
+        lightingFxCtx.restore();
+      } else {
+        const rawFx = state.focusVisible ? state.lastFocusNorm.x : 0.5;
+        const fx = (isMirrored ? 1 - rawFx : rawFx) * tw;
+        const fy = (state.focusVisible ? state.lastFocusNorm.y : 0.48) * th;
+        const minDim = Math.min(tw, th);
+        const innerRadius = minDim * 0.24;
+        const outerRadius = minDim * 0.62;
+
+        lightingFxCtx.save();
+        lightingFxCtx.globalCompositeOperation = 'destination-in';
+        lightingFxCtx.translate(fx, fy);
+        lightingFxCtx.scale(0.92, 1.15);
+
+        const grad = lightingFxCtx.createRadialGradient(0, 0, innerRadius, 0, 0, outerRadius);
+        grad.addColorStop(0.0, 'rgba(0, 0, 0, 1)');
+        grad.addColorStop(0.42, 'rgba(0, 0, 0, 0.94)');
+        grad.addColorStop(0.75, 'rgba(0, 0, 0, 0.42)');
+        grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+
+        lightingFxCtx.fillStyle = grad;
+        lightingFxCtx.beginPath();
+        lightingFxCtx.arc(0, 0, outerRadius, 0, Math.PI * 2);
+        lightingFxCtx.fill();
+        lightingFxCtx.restore();
+      }
+
+      targetCtx.drawImage(lightingFxCanvas, 0, 0, tw, th);
+      targetCtx.restore();
+      return true;
+    }
+
+    // 3. Khusus Cahaya Alami: lubangi kanvas bokeh agar video native tajam 60fps terlihat langsung
     if (state.hasValidPersonMask && segFeatherCanvas.width) {
-      // Mode Subjek Manusia: Lubangi area orang + sedikit zona fokus sekitar agar tangan orang tetap tajam
       const scaleX = segFeatherCanvas.width / srcW;
       const scaleY = segFeatherCanvas.height / srcH;
       targetCtx.save();
@@ -1385,7 +1561,6 @@
       );
       targetCtx.restore();
     } else {
-      // Mode Objek / Tangan / Benda: Lubangi zona fokus optik gradasi lembut
       punchOpticalFocusZone(targetCtx, tw, th, isMirrored);
     }
 
@@ -1393,7 +1568,7 @@
     return true;
   }
 
-  // Hasil Jepretan Full HD (Menggabungkan subjek tajam resolusi penuh + latar bokeh alami)
+  // Hasil Jepretan Full HD (Mendukung ke-6 efek Portrait Lighting)
   function renderPortraitBokehToCanvas(targetCanvas, targetCtx, { includeVignette = true } = {}) {
     const tw = targetCanvas.width;
     const th = targetCanvas.height;
@@ -1408,24 +1583,59 @@
 
     const { srcW, srcH, sx, sy, sw, sh, tinyW, tinyH, midW, midH } = computeBokehGeometry(tw, th);
     const isMirroredCapture = state.facingMode === 'user' && state.settings.mirrorSelfie;
+    const lighting = state.portraitLighting;
+    const isSolidBackdrop = lighting === 'stage' || lighting === 'stage-mono' || lighting === 'highkey-mono';
 
-    bokehMidCtx.imageSmoothingEnabled = true;
-    bokehMidCtx.imageSmoothingQuality = 'high';
-    bokehTinyCtx.imageSmoothingEnabled = true;
-    bokehTinyCtx.imageSmoothingQuality = 'high';
-
-    bokehMidCtx.drawImage(portraitFgCanvas, 0, 0, midW, midH);
-    bokehTinyCtx.drawImage(bokehMidCanvas, 0, 0, tinyW, tinyH);
-    bokehMidCtx.drawImage(bokehTinyCanvas, 0, 0, midW, midH);
-
-    // 1. Gambar latar belakang bokeh
+    // 1. Gambar Latar Belakang sesuai mode Portrait Lighting
     targetCtx.save();
-    targetCtx.imageSmoothingEnabled = true;
-    targetCtx.imageSmoothingQuality = 'high';
-    targetCtx.drawImage(bokehMidCanvas, 0, 0, tw, th);
+    if (isSolidBackdrop) {
+      targetCtx.fillStyle = lighting === 'highkey-mono' ? '#f7f7f8' : '#000000';
+      targetCtx.fillRect(0, 0, tw, th);
+    } else {
+      bokehMidCtx.imageSmoothingEnabled = true;
+      bokehMidCtx.imageSmoothingQuality = 'high';
+      bokehTinyCtx.imageSmoothingEnabled = true;
+      bokehTinyCtx.imageSmoothingQuality = 'high';
+
+      bokehMidCtx.drawImage(portraitFgCanvas, 0, 0, midW, midH);
+      bokehTinyCtx.drawImage(bokehMidCanvas, 0, 0, tinyW, tinyH);
+      bokehMidCtx.drawImage(bokehTinyCanvas, 0, 0, midW, midH);
+
+      targetCtx.imageSmoothingEnabled = true;
+      targetCtx.imageSmoothingQuality = 'high';
+      targetCtx.drawImage(bokehMidCanvas, 0, 0, tw, th);
+
+      if (lighting === 'contour') {
+        targetCtx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+        targetCtx.fillRect(0, 0, tw, th);
+      }
+    }
     targetCtx.restore();
 
-    // 2. Potong masker tajam pada portraitFgCanvas
+    // 2. Terapkan tonal pencahayaan pada subjek (portraitFgCanvas)
+    const subjFilter = getSubjectLightingFilter(lighting);
+    if (subjFilter !== 'none') {
+      if (lightingFxCanvas.width !== tw || lightingFxCanvas.height !== th) {
+        lightingFxCanvas.width = tw;
+        lightingFxCanvas.height = th;
+      }
+      lightingFxCtx.save();
+      lightingFxCtx.clearRect(0, 0, tw, th);
+      lightingFxCtx.filter = subjFilter;
+      lightingFxCtx.drawImage(portraitFgCanvas, 0, 0, tw, th);
+      lightingFxCtx.restore();
+
+      portraitFgCtx.save();
+      portraitFgCtx.globalCompositeOperation = 'copy';
+      portraitFgCtx.drawImage(lightingFxCanvas, 0, 0, tw, th);
+      portraitFgCtx.restore();
+
+      if (lighting === 'contour') {
+        applyContourSubjectShading(portraitFgCtx, tw, th, isMirroredCapture);
+      }
+    }
+
+    // 3. Potong masker tajam subjek pada portraitFgCanvas
     if (state.hasValidPersonMask && segFeatherCanvas.width) {
       const scaleX = segFeatherCanvas.width / srcW;
       const scaleY = segFeatherCanvas.height / srcH;
@@ -1453,7 +1663,6 @@
       );
       portraitFgCtx.restore();
     } else {
-      // Masker fokus optik gradasi lembut untuk tangan / objek
       const rawFx = state.focusVisible ? state.lastFocusNorm.x : 0.5;
       const fx = (isMirroredCapture ? 1 - rawFx : rawFx) * tw;
       const fy = (state.focusVisible ? state.lastFocusNorm.y : 0.48) * th;
@@ -1479,16 +1688,17 @@
       portraitFgCtx.restore();
     }
 
-    // 3. Tempel subjek tajam di atas latar bokeh
+    // 4. Tempel subjek di atas latar belakang
     targetCtx.drawImage(portraitFgCanvas, 0, 0, tw, th);
 
-    if (includeVignette) {
+    if (includeVignette && !isSolidBackdrop) {
+      const vignetteAlpha = lighting === 'contour' ? 0.34 : 0.22;
       const grad = targetCtx.createRadialGradient(
         tw / 2, th / 2, tw * 0.34,
         tw / 2, th / 2, Math.max(tw, th) * 0.76
       );
       grad.addColorStop(0, 'rgba(0,0,0,0)');
-      grad.addColorStop(1, 'rgba(0,0,0,0.22)');
+      grad.addColorStop(1, `rgba(0,0,0,${vignetteAlpha})`);
       targetCtx.fillStyle = grad;
       targetCtx.fillRect(0, 0, tw, th);
     }
@@ -1518,7 +1728,6 @@
       const canvas = dom.portraitPreviewCanvas;
 
       if (stage && canvas && portraitPreviewCtx && vid && vid.readyState >= 2) {
-        // Deteksi AI dijalankan tiap ~60ms (cukup cepat mengikuti gerakan tanpa membebani CPU)
         if (state.segmenterReady && now - state.lastSegInferTs >= 60) {
           state.lastSegInferTs = now;
           updateSegmentationMaskFromVideo(now);
@@ -1631,16 +1840,18 @@
 
     if (mode === 'portrait') {
       dom.portraitDepthOverlay.classList.remove('hidden');
-      dom.portraitLightingBadge.classList.remove('hidden');
+      if (dom.portraitLightingDock) dom.portraitLightingDock.classList.remove('hidden');
       if (dom.btnPortraitAperture) dom.btnPortraitAperture.classList.remove('hidden');
       dom.btnRatio.classList.remove('hidden');
       dom.btnLiveToggle.classList.remove('hidden');
       updatePortraitApertureUI();
+      centerActivePortraitLightingItem();
+      requestAnimationFrame(centerActivePortraitLightingItem);
       startPortraitPreviewLoop();
     } else if (mode === 'video') {
       stopPortraitPreviewLoop();
       dom.portraitDepthOverlay.classList.add('hidden');
-      dom.portraitLightingBadge.classList.add('hidden');
+      if (dom.portraitLightingDock) dom.portraitLightingDock.classList.add('hidden');
       if (dom.btnPortraitAperture) dom.btnPortraitAperture.classList.add('hidden');
       if (dom.apertureSliderTray) dom.apertureSliderTray.classList.add('hidden');
       dom.videoTimerText.textContent = '00:00';
@@ -1649,7 +1860,7 @@
     } else {
       stopPortraitPreviewLoop();
       dom.portraitDepthOverlay.classList.add('hidden');
-      dom.portraitLightingBadge.classList.add('hidden');
+      if (dom.portraitLightingDock) dom.portraitLightingDock.classList.add('hidden');
       if (dom.btnPortraitAperture) dom.btnPortraitAperture.classList.add('hidden');
       if (dom.apertureSliderTray) dom.apertureSliderTray.classList.add('hidden');
       dom.btnRatio.classList.remove('hidden');
@@ -2138,7 +2349,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Live Photo Recorder (Sinkron Rasio/Mirror/Potret AI dengan Foto) & Ritme Flash
+  // 5. Live Photo Recorder (Sinkron Rasio/Mirror/Potret Lighting dengan Foto)
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (state.facingMode === 'user') {
@@ -2636,8 +2847,9 @@
       let mp4Blob = null;
       let isMotion = false;
       let badgeText = isPortrait ? 'PT' : 'JPG';
+      const lightingTitle = getPortraitLightingLabel();
       let metaText = isPortrait
-        ? `Mode Potret (ƒ${state.portraitAperture.toFixed(1)} • ${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`
+        ? `Potret • ${lightingTitle} (ƒ${state.portraitAperture.toFixed(1)} • ${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`
         : `Foto (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
 
       await saveMediaToLocalGallery({
@@ -2885,6 +3097,41 @@
       }
     });
 
+    // Klik & Geser Carousel Portrait Lighting (6 Efek ala iPhone)
+    dom.plItems.forEach((item) => {
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (state.cameraMode !== 'portrait') return;
+        const chosen = item.dataset.lighting;
+        if (chosen) {
+          setPortraitLightingMode(chosen, { haptic: true });
+        }
+      });
+    });
+
+    if (dom.portraitLightingCarousel) {
+      let plTouchStartX = 0;
+      dom.portraitLightingCarousel.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 1) {
+          plTouchStartX = e.touches[0].clientX;
+        }
+      }, { passive: true });
+
+      dom.portraitLightingCarousel.addEventListener('touchend', (e) => {
+        if (state.cameraMode !== 'portrait') return;
+        if (!e.changedTouches || e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - plTouchStartX;
+        if (Math.abs(dx) < 28) return;
+
+        const curIdx = PORTRAIT_LIGHTING_MODES.findIndex((m) => m.id === state.portraitLighting);
+        if (dx < 0 && curIdx < PORTRAIT_LIGHTING_MODES.length - 1) {
+          setPortraitLightingMode(PORTRAIT_LIGHTING_MODES[curIdx + 1].id, { haptic: true });
+        } else if (dx > 0 && curIdx > 0) {
+          setPortraitLightingMode(PORTRAIT_LIGHTING_MODES[curIdx - 1].id, { haptic: true });
+        }
+      }, { passive: true });
+    }
+
     if (dom.btnPortraitAperture) {
       dom.btnPortraitAperture.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -2917,9 +3164,15 @@
       });
     });
 
-    window.addEventListener('resize', centerActiveModeItem);
+    window.addEventListener('resize', () => {
+      centerActiveModeItem();
+      centerActivePortraitLightingItem();
+    });
     if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(centerActiveModeItem).catch(() => {});
+      document.fonts.ready.then(() => {
+        centerActiveModeItem();
+        centerActivePortraitLightingItem();
+      }).catch(() => {});
     }
 
     if (dom.btnFocusLockToggle) {
@@ -2961,7 +3214,12 @@
         exposureDragStartY = t.clientY;
         exposureDragStartBias = state.exposureBias;
 
-        if (!e.target.closest('button') && !e.target.closest('#zoomSliderTray') && !e.target.closest('#flashPickerTray')) {
+        if (
+          !e.target.closest('button') &&
+          !e.target.closest('#zoomSliderTray') &&
+          !e.target.closest('#flashPickerTray') &&
+          !e.target.closest('#portraitLightingDock')
+        ) {
           vfLongPressTimer = setTimeout(() => {
             vfLongPressTriggered = true;
             triggerTapFocusAt(t.clientX, t.clientY, { lock: true });
@@ -3018,6 +3276,7 @@
       }
 
       if (state.isRecordingVideo) return;
+      if (e.target && e.target.closest('#portraitLightingDock')) return;
       if (!e.changedTouches || e.changedTouches.length !== 1) return;
       const dx = e.changedTouches[0].clientX - touchStartX;
       if (Math.abs(dx) < 46) return;
@@ -3191,7 +3450,14 @@
         vfLongPressTriggered = false;
         return;
       }
-      if (e.target.closest('button') || e.target.closest('#zoomSliderTray') || e.target.closest('#flashPickerTray')) return;
+      if (
+        e.target.closest('button') ||
+        e.target.closest('#zoomSliderTray') ||
+        e.target.closest('#flashPickerTray') ||
+        e.target.closest('#portraitLightingDock')
+      ) {
+        return;
+      }
       triggerTapFocusAt(e.clientX, e.clientY, { lock: false });
     });
 
@@ -3293,6 +3559,7 @@
     loadCameraSettings();
     await loadAllMediaFromLocalGallery();
     setFlashModeUI('off');
+    setPortraitLightingMode('natural', { haptic: false });
     dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
     switchCameraMode('photo', { animateBlur: false });
     bindEvents();
