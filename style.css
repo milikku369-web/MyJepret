@@ -1,18 +1,18 @@
 /* ==========================================================================
-   MyJepret — Gaya Antarmuka Kamera iPhone + AI Portrait Bokeh
+   MyJepret — Gaya Kamera Minimalis Ala iOS + Rasio Dinamis, Blur Mode & Carousel Geser
    ========================================================================== */
 
 :root {
-  --bg-oled: #000000;
-  --glass-dark: rgba(24, 24, 26, 0.72);
-  --glass-pill: rgba(28, 28, 30, 0.78);
-  --border-subtle: rgba(255, 255, 255, 0.16);
-  --text-primary: #ffffff;
-  --text-muted: rgba(255, 255, 255, 0.65);
+  --bg-black: #000000;
+  --surface-dark: #141416;
+  --surface-elevated: #1c1c1e;
+  --glass-pill: rgba(28, 28, 30, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.14);
   --ios-yellow: #ffd60a;
   --ios-red: #ff3b30;
-  --safe-top: env(safe-area-inset-top, 12px);
-  --safe-bottom: env(safe-area-inset-bottom, 16px);
+  --text-primary: #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.72);
+  --text-muted: rgba(255, 255, 255, 0.48);
 }
 
 * {
@@ -23,12 +23,13 @@
   user-select: none;
 }
 
-html, body {
+html,
+body {
   width: 100%;
-  height: 100dvh;
-  background-color: var(--bg-oled);
+  height: 100%;
+  background: var(--bg-black);
   color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   overflow: hidden;
   overscroll-behavior: none;
 }
@@ -37,42 +38,45 @@ html, body {
   display: none !important;
 }
 
-/* Retina Flash layar penuh untuk kamera depan */
+/* Retina Flash Overlay (Kamera Depan) */
 .retina-flash-overlay {
   position: fixed;
   inset: 0;
-  background: #fff8ee;
+  z-index: 9999;
+  background: #fff9eb;
   opacity: 0;
   pointer-events: none;
-  z-index: 9999;
   transition: opacity 0.08s ease;
 }
+
 .retina-flash-overlay.active {
-  opacity: 1;
+  opacity: 0.96;
 }
 
-/* Kerangka Utama Kamera */
+/* Shell Utama Kamera */
 .ios-camera-shell {
-  position: relative;
-  width: 100%;
-  max-width: 520px;
-  height: 100dvh;
-  margin: 0 auto;
+  position: fixed;
+  inset: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  background: #000;
+  background: var(--bg-black);
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Bar Atas Bulat Minimalis */
+/* ==========================================================================
+   1. Top Bar Bulat Minimalis (Timer Presisi di Tengah Layar)
+   ========================================================================== */
 .ios-top-bar {
   position: relative;
   z-index: 30;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: calc(var(--safe-top) + 6px) 16px 8px;
+  padding: 10px 14px;
   min-height: 54px;
+  background: var(--bg-black);
 }
 
 .ios-top-right {
@@ -81,20 +85,30 @@ html, body {
   gap: 8px;
 }
 
+/* Sembunyikan Pengaturan saat sedang merekam video */
+.ios-camera-shell[data-recording="true"] #btnSettings {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.85);
+}
+
 .ios-circle-btn {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--glass-border);
   background: var(--glass-pill);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 0.14s ease, background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
+  transition: transform 0.16s ease, background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
 }
 
 .ios-circle-btn:active {
@@ -102,65 +116,71 @@ html, body {
 }
 
 .ios-circle-btn.active {
-  color: var(--ios-yellow);
-  border-color: rgba(255, 214, 10, 0.55);
-  background: rgba(255, 214, 10, 0.16);
+  background: var(--ios-yellow);
+  border-color: var(--ios-yellow);
+  color: #000000;
 }
 
-.ios-circle-btn.disabled-lens,
-.ios-circle-btn:disabled {
-  opacity: 0.36;
-  pointer-events: none;
+.ios-circle-btn.disabled-lens {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
-#ratioLabel,
-#apertureLabel {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
-
-/* Pill Timer Video */
+/* Timer Video Presisi di Tengah Top Bar */
 .ios-timer-pill {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 5px 12px;
+  padding: 5px 13px;
   border-radius: 999px;
   background: rgba(28, 28, 30, 0.85);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--glass-border);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 .ios-timer-pill.recording {
   background: var(--ios-red);
-  border-color: transparent;
+  border-color: var(--ios-red);
 }
 
 .rec-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  background: var(--ios-red);
+}
+
+.ios-timer-pill.recording .rec-dot {
   background: #ffffff;
-  animation: pulseDot 1s infinite ease-in-out;
+  animation: pulseRec 1s infinite;
 }
 
-@keyframes pulseDot {
+@keyframes pulseRec {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.3; }
+  50% { opacity: 0.25; }
 }
 
-/* Area Viewfinder */
+/* ==========================================================================
+   2. Area Viewfinder Dinamis (3:4 • 1:1 • 9:16 Full) & Blur Transisi Mode
+   ========================================================================== */
 .ios-stage-wrapper {
   position: relative;
-  flex: 1 1 auto;
+  flex: 1;
+  width: 100%;
   min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 2px 0;
+  background: var(--bg-black);
   overflow: hidden;
 }
 
@@ -168,39 +188,54 @@ html, body {
   position: relative;
   width: 100%;
   max-height: 100%;
-  aspect-ratio: 3 / 4;
-  background: #0a0a0c;
-  border-radius: 22px;
   overflow: hidden;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
-  transition: aspect-ratio 0.25s ease, border-radius 0.25s ease;
+  background: #08080a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: aspect-ratio 0.22s ease, height 0.22s ease;
+}
+
+/* Mode 3:4 (Default) & 1:1 — Menyisakan bilah hitam atas-bawah seperti kamera bawaan */
+.ios-viewfinder-stage[data-ratio="3:4"] {
+  aspect-ratio: 3 / 4;
+  height: auto;
 }
 
 .ios-viewfinder-stage[data-ratio="1:1"] {
   aspect-ratio: 1 / 1;
+  height: auto;
+}
+
+/* Mode 9:16 (Full) & Mode Video — Layar penuh hingga ke belakang tombol bawah */
+.ios-camera-shell[data-ratio="9:16"] .ios-stage-wrapper,
+.ios-camera-shell[data-camera-mode="video"] .ios-stage-wrapper {
+  position: absolute;
+  top: calc(54px + env(safe-area-inset-top, 0px));
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
 }
 
 .ios-viewfinder-stage[data-ratio="9:16"],
 .ios-viewfinder-stage[data-camera-mode="video"] {
-  aspect-ratio: 9 / 16;
+  aspect-ratio: auto;
+  width: 100%;
   height: 100%;
-  width: auto;
-  max-width: 100%;
-  border-radius: 20px;
 }
 
 #viewfinder {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  display: block;
-  background: #000;
   transform-origin: center center;
+  will-change: transform, filter;
+  transition: filter 0.24s ease;
 }
 
 #viewfinder.mode-blur-active {
-  filter: blur(12px) brightness(0.84);
-  transition: filter 0.18s ease;
+  filter: blur(14px) brightness(0.86);
 }
 
 /* Kanvas Pratinjau AI Portrait Bokeh Real-Time */
@@ -210,19 +245,37 @@ html, body {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  z-index: 2;
   pointer-events: none;
-  z-index: 1;
 }
 
+/* Overlay Blur Halus Saat Perpindahan Mode (POTRET <-> FOTO <-> VIDEO) */
+.mode-blur-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+  opacity: 0;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  background: rgba(0, 0, 0, 0.22);
+  transition: opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mode-blur-overlay.active {
+  opacity: 1;
+}
+
+/* Kanvas Transisi Perpindahan Lensa Fisik */
 .lens-transition-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  z-index: 4;
   opacity: 0;
   pointer-events: none;
-  z-index: 3;
   transition: opacity 0.24s ease, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -231,129 +284,173 @@ html, body {
 }
 
 .lens-transition-canvas.morph-zoom-in {
-  transform: scale(1.16);
+  transform: scale(1.22);
 }
 
 .lens-transition-canvas.morph-zoom-out {
-  transform: scale(0.86);
+  transform: scale(0.84);
 }
 
-.mode-blur-overlay {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.18);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  opacity: 0;
-  pointer-events: none;
-  z-index: 4;
-  transition: opacity 0.2s ease;
-}
-
-.mode-blur-overlay.active {
-  opacity: 1;
-}
-
-/* Garis Kisi 3x3 */
+/* Garis Kisi / Grid 3x3 Viewfinder (Otomatis ikut rasio 3:4, 1:1, 9:16) */
 .camera-grid-overlay {
   position: absolute;
   inset: 0;
+  z-index: 6;
   pointer-events: none;
-  z-index: 5;
-  background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.28) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.28) 1px, transparent 1px);
-  background-size: 33.333% 33.333%;
-  background-position: 33.333% 33.333%;
 }
 
-/* Vignette Halus Mode Potret */
+.camera-grid-overlay span:nth-child(1),
+.camera-grid-overlay span:nth-child(2) {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.36);
+}
+
+.camera-grid-overlay span:nth-child(1) {
+  left: 33.333%;
+}
+
+.camera-grid-overlay span:nth-child(2) {
+  left: 66.666%;
+}
+
+.camera-grid-overlay span:nth-child(3),
+.camera-grid-overlay span:nth-child(4) {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.36);
+}
+
+.camera-grid-overlay span:nth-child(3) {
+  top: 33.333%;
+}
+
+.camera-grid-overlay span:nth-child(4) {
+  top: 66.666%;
+}
+
+/* Vignette Mode Potret */
 .portrait-depth-overlay {
   position: absolute;
   inset: 0;
+  z-index: 5;
   pointer-events: none;
-  z-index: 2;
-  background: radial-gradient(circle at center, transparent 52%, rgba(0, 0, 0, 0.34) 100%);
+  background: radial-gradient(circle at center, rgba(0, 0, 0, 0) 48%, rgba(0, 0, 0, 0.38) 100%);
 }
 
-/* Cincin Fokus + Penggeser Cahaya Matahari + Gembok AE/AF */
+/* Cincin Fokus Ketuk Layar + Penggeser Cahaya Matahari + Tombol Kunci Gembok */
 .ios-focus-ring {
   position: absolute;
-  width: 72px;
-  height: 72px;
-  margin-left: -36px;
-  margin-top: -36px;
-  border: 1.6px solid var(--ios-yellow);
-  border-radius: 6px;
-  pointer-events: none;
+  z-index: 12;
+  width: 68px;
+  height: 68px;
+  border: 1.8px solid var(--ios-yellow);
+  border-radius: 12px;
+  transform: translate(-50%, -50%) scale(1.22);
   opacity: 0;
-  transform: scale(1.22);
-  z-index: 8;
-  transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  box-shadow: 0 0 12px rgba(255, 214, 10, 0.35);
+  transition: opacity 0.24s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ios-focus-ring.show {
   opacity: 1;
-  transform: scale(1);
+  transform: translate(-50%, -50%) scale(1);
 }
 
 .ios-focus-ring.dimmed {
-  opacity: 0.42;
+  opacity: 0.45;
+}
+
+.ios-focus-ring.locked {
+  border-width: 2.2px;
+  box-shadow: 0 0 16px rgba(255, 214, 10, 0.55);
 }
 
 .ios-focus-ring.lock-pulse {
-  animation: focusLockPulse 0.34s ease;
+  animation: aeAfLockBounce 0.38s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-@keyframes focusLockPulse {
-  0% { transform: scale(1.16); }
-  50% { transform: scale(0.94); }
-  100% { transform: scale(1); }
+@keyframes aeAfLockBounce {
+  0% { transform: translate(-50%, -50%) scale(1.26); }
+  45% { transform: translate(-50%, -50%) scale(0.92); }
+  100% { transform: translate(-50%, -50%) scale(1); }
 }
 
 .focus-exposure-rail {
   position: absolute;
-  right: -20px;
-  top: -10px;
-  bottom: -10px;
+  left: calc(100% + 12px);
+  top: 50%;
+  transform: translateY(-50%);
   width: 18px;
+  height: 76px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
 }
 
 .focus-exposure-line {
-  width: 1.5px;
-  flex: 1;
-  background: rgba(255, 214, 10, 0.65);
+  position: absolute;
+  left: 50%;
+  width: 1.2px;
+  transform: translateX(-50%);
+  background: rgba(255, 214, 10, 0.55);
+}
+
+.focus-exposure-line-top {
+  top: 0;
+  height: 22px;
+}
+
+.focus-exposure-line-bottom {
+  bottom: 0;
+  height: 22px;
 }
 
 .focus-sun-icon {
-  color: var(--ios-yellow);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 4px 0;
-  transition: transform 0.08s linear;
-}
-
-.focus-lock-btn {
-  position: absolute;
-  bottom: -26px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 24px;
-  height: 22px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 214, 10, 0.6);
-  background: rgba(20, 20, 22, 0.85);
+  position: relative;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
   color: var(--ios-yellow);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  pointer-events: auto;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.65));
+  transition: transform 0.06s linear;
+}
+
+/* Tombol Gembok Interaktif di Bawah Kotak Fokus */
+.focus-lock-btn {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 8px);
+  transform: translateX(-50%);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.2px solid rgba(255, 214, 10, 0.65);
+  background: rgba(18, 18, 20, 0.82);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--ios-yellow);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+  transition: transform 0.14s ease, background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.focus-lock-btn:active {
+  transform: translateX(-50%) scale(0.88);
 }
 
 .focus-lock-btn .lock-icon-closed {
@@ -362,7 +459,8 @@ html, body {
 
 .focus-lock-btn.locked {
   background: var(--ios-yellow);
-  color: #000;
+  border-color: var(--ios-yellow);
+  color: #000000;
 }
 
 .focus-lock-btn.locked .lock-icon-open {
@@ -373,89 +471,92 @@ html, body {
   display: block;
 }
 
-/* Badge Indikator Viewfinder */
-.ios-vf-badges {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  z-index: 7;
-  pointer-events: none;
-}
-
-.vf-pill {
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: rgba(18, 18, 20, 0.66);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: #fff;
-}
-
-.vf-pill-accent {
-  background: rgba(255, 214, 10, 0.92);
-  color: #000;
-}
-
+/* Badge Kunci Fokus & Cahaya (AE/AF Lock) */
 .ae-af-lock-badge {
   position: absolute;
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
+  z-index: 12;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 4px 11px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--ios-yellow);
-  color: #000;
-  font-size: 11px;
+  color: #000000;
+  font-size: 10.5px;
   font-weight: 800;
-  letter-spacing: 0.04em;
-  z-index: 9;
+  letter-spacing: 0.05em;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
   pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Badge Status Lensa & Mode di Atas Viewfinder */
+.ios-vf-badges {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.vf-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+}
+
+.vf-pill-accent {
+  color: var(--ios-yellow);
 }
 
 .portrait-lighting-badge {
   position: absolute;
-  bottom: 14px;
+  bottom: 16px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 5px 13px;
+  z-index: 10;
+  padding: 4px 11px;
   border-radius: 999px;
-  background: rgba(22, 22, 24, 0.78);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 214, 10, 0.45);
-  color: var(--ios-yellow);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-  z-index: 7;
+  background: rgba(255, 214, 10, 0.92);
+  color: #000000;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
   pointer-events: none;
 }
 
-/* Pill Pilihan Flash 3 Arah */
+.ios-camera-shell[data-ratio="9:16"] .portrait-lighting-badge {
+  bottom: 196px;
+}
+
+/* Pill Pilihan Flash (Off • Auto • Nyala) */
 .flash-picker-tray {
   position: absolute;
   top: 10px;
-  left: 14px;
+  left: 12px;
+  z-index: 25;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 5px;
   border-radius: 999px;
-  background: rgba(24, 24, 26, 0.88);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--border-subtle);
-  z-index: 15;
+  background: rgba(22, 22, 24, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
 }
 
 .flash-opt-btn {
@@ -469,17 +570,24 @@ html, body {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.flash-opt-btn:active {
+  transform: scale(0.92);
 }
 
 .flash-opt-btn.active {
   background: var(--ios-yellow);
-  color: #000;
+  color: #000000;
 }
 
-/* Fallback Kamera */
+/* Fallback Error Kamera */
 .camera-fallback {
   position: absolute;
   inset: 0;
+  z-index: 20;
+  background: rgba(10, 10, 12, 0.92);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -487,64 +595,72 @@ html, body {
   gap: 14px;
   padding: 24px;
   text-align: center;
-  background: rgba(10, 10, 12, 0.92);
-  z-index: 20;
 }
 
 .camera-fallback p {
-  font-size: 14px;
-  color: var(--text-muted);
-  max-width: 280px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  max-width: 260px;
   line-height: 1.45;
 }
 
 .retry-btn {
-  padding: 9px 20px;
+  padding: 9px 18px;
   border-radius: 999px;
   border: none;
   background: var(--ios-yellow);
-  color: #000;
+  color: #000000;
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
 }
 
-/* Kontrol Bawah */
+/* ==========================================================================
+   3. Kontrol Bawah: Slider Zoom • Dock Lensa • Mode Geser • Galeri • Shutter
+   ========================================================================== */
 .ios-bottom-deck {
   position: relative;
-  z-index: 30;
+  z-index: 20;
+  background: var(--bg-black);
+  padding: 8px 18px 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 8px 18px calc(var(--safe-bottom) + 10px);
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.96) 65%, rgba(0, 0, 0, 0));
+  gap: 11px;
 }
 
-/* Slider Zoom & Slider Bukaan Potret */
+/* Pada 9:16 (Full) & Video, kontrol bawah melayang transparan di atas kamera */
+.ios-camera-shell[data-ratio="9:16"] .ios-bottom-deck,
+.ios-camera-shell[data-camera-mode="video"] .ios-bottom-deck {
+  margin-top: auto;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.25) 65%, rgba(0, 0, 0, 0) 100%);
+}
+
+/* Slider Zoom Halus */
 .ios-zoom-slider-tray {
+  width: min(76%, 290px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(20, 20, 22, 0.82);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 82%;
-  max-width: 300px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: var(--glass-pill);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--border-subtle);
 }
 
 .zoom-slider-readout {
-  min-width: 36px;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 800;
   color: var(--ios-yellow);
+  min-width: 26px;
+  text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
-.ios-zoom-slider-tray input[type="range"] {
+#zoomRangeInput,
+#apertureRangeInput {
   flex: 1;
   accent-color: var(--ios-yellow);
   height: 4px;
@@ -555,24 +671,26 @@ html, body {
 .ios-lens-dock {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 4px 6px;
   border-radius: 999px;
-  background: rgba(24, 24, 26, 0.76);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(28, 28, 30, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .lens-dot-btn {
-  min-width: 32px;
-  height: 32px;
+  min-width: 30px;
+  height: 30px;
   padding: 0 7px;
   border-radius: 999px;
   border: none;
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
   font-size: 11px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: transform 0.16s ease, background-color 0.18s ease, color 0.18s ease;
 }
@@ -583,90 +701,113 @@ html, body {
   transform: scale(1.08);
 }
 
-/* Carousel Mode POTRET • FOTO • VIDEO */
+/* Carousel Mode Geser Kiri-Kanan Ala iPhone (Mode Aktif Lurus Presisi Tengah Shutter) */
 .ios-mode-carousel {
-  width: 100%;
-  height: 28px;
-  overflow: hidden;
   position: relative;
+  width: 100%;
+  max-width: 320px;
+  height: 28px;
+  max-height: 28px;
+  overflow: hidden;
   display: flex;
   align-items: center;
-  mask-image: linear-gradient(to right, transparent 0%, #000 22%, #000 78%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 22%, #000 78%, transparent 100%);
+  justify-content: flex-start;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  opacity: 1;
+  transition: opacity 0.2s ease, max-height 0.22s ease, margin 0.22s ease;
+}
+
+.ios-camera-shell[data-recording="true"] .ios-mode-carousel {
+  opacity: 0;
+  max-height: 0;
+  pointer-events: none;
+  margin: -4px 0;
 }
 
 .ios-mode-track {
-  display: flex;
+  position: relative;
+  left: 0;
+  display: inline-flex;
   align-items: center;
-  gap: 24px;
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ios-mode-item {
+  width: 82px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
   border: none;
   background: transparent;
-  color: rgba(255, 255, 255, 0.62);
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  padding: 4px 6px;
+  padding: 4px 0 4px 0.08em;
   cursor: pointer;
-  white-space: nowrap;
-  transition: color 0.18s ease, transform 0.18s ease;
+  transition: color 0.18s ease, transform 0.18s ease, opacity 0.18s ease;
+  opacity: 0.72;
 }
 
 .ios-mode-item.active {
   color: var(--ios-yellow);
-  transform: scale(1.04);
+  transform: scale(1.06);
+  opacity: 1;
 }
 
-/* Sembunyikan Tab Mode Saat Merekam Video */
-.ios-camera-shell[data-recording="true"] .ios-mode-carousel,
-.ios-camera-shell[data-recording="true"] #btnSettings,
-.ios-camera-shell[data-recording="true"] #btnFlipCamera {
+.ios-shutter-row {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+}
+
+/* Thumbnail Galeri Lokal */
+.ios-gallery-thumb-btn {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.14s ease, opacity 0.2s ease;
+}
+
+.ios-gallery-thumb-btn:active {
+  transform: scale(0.92);
+}
+
+/* Sembunyikan tombol galeri saat sedang merekam video agar fokus merekam */
+.ios-camera-shell[data-recording="true"] .ios-gallery-thumb-btn {
   opacity: 0;
   pointer-events: none;
 }
 
-/* Baris Shutter Utama */
-.ios-shutter-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 2px 14px;
-}
-
-.ios-gallery-thumb-btn {
-  position: relative;
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
-  border: 1.5px solid rgba(255, 255, 255, 0.26);
-  background: rgba(28, 28, 30, 0.85);
-  color: #fff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  overflow: visible;
-  cursor: pointer;
-}
-
-.ios-gallery-thumb-btn img {
+#lastThumbImg {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 10px;
 }
 
 .thumb-type-badge {
   position: absolute;
   bottom: 2px;
-  left: 3px;
+  left: 2px;
   padding: 1px 4px;
   border-radius: 4px;
-  background: rgba(0, 0, 0, 0.75);
+  background: rgba(0, 0, 0, 0.72);
   color: var(--ios-yellow);
   font-size: 8px;
   font-weight: 800;
@@ -674,22 +815,22 @@ html, body {
 
 .gallery-count-badge {
   position: absolute;
-  top: -6px;
-  right: -6px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
   border-radius: 999px;
   background: var(--ios-yellow);
-  color: #000;
-  font-size: 10px;
+  color: #000000;
+  font-size: 9.5px;
   font-weight: 800;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
-/* Tombol Shutter iPhone */
+/* Tombol Shutter Utama Ala iPhone */
 .ios-shutter-btn {
   width: 74px;
   height: 74px;
@@ -704,9 +845,8 @@ html, body {
   transition: transform 0.14s ease;
 }
 
-.ios-shutter-btn:active,
-.ios-shutter-btn.capturing {
-  transform: scale(0.92);
+.ios-shutter-btn:active {
+  transform: scale(0.94);
 }
 
 .shutter-core {
@@ -723,99 +863,119 @@ html, body {
 
 .ios-shutter-btn.recording .shutter-core {
   background: var(--ios-red);
-  border-radius: 8px;
-  transform: scale(0.48);
+  border-radius: 10px;
+  transform: scale(0.52);
 }
 
+.ios-shutter-btn.capturing .shutter-core {
+  transform: scale(0.86);
+  opacity: 0.85;
+}
+
+/* Tombol Putar Kamera */
 .ios-flip-btn {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  border: 1px solid var(--border-subtle);
-  background: rgba(28, 28, 30, 0.82);
-  color: #fff;
+  border: 1px solid var(--glass-border);
+  background: rgba(28, 28, 30, 0.78);
+  color: var(--text-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 0.2s ease;
+  transition: transform 0.16s ease, opacity 0.2s ease;
 }
 
 .ios-flip-btn:active {
-  transform: rotate(180deg) scale(0.92);
+  transform: scale(0.9) rotate(45deg);
 }
 
-/* Modal Pengaturan */
+.ios-camera-shell[data-recording="true"] .ios-flip-btn {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* ==========================================================================
+   4. Modal Pengaturan Kamera & Toggle iOS
+   ========================================================================== */
 .settings-modal {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  z-index: 110;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  z-index: 60;
+  padding: 12px;
+  padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
 }
 
 .settings-sheet {
   width: 100%;
-  max-width: 520px;
-  background: #161618;
-  border-top-left-radius: 24px;
-  border-top-right-radius: 24px;
-  border-top: 1px solid var(--border-subtle);
-  padding: 18px 20px calc(var(--safe-bottom) + 22px);
+  max-width: 480px;
+  border-radius: 22px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--glass-border);
+  overflow: hidden;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
 }
 
 .settings-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
+  padding: 14px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .settings-title {
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 700;
+  color: var(--text-primary);
 }
 
 .settings-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  padding: 8px 16px 18px;
 }
 
 .settings-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.05);
+  gap: 14px;
+  padding: 13px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   cursor: pointer;
+}
+
+.settings-row:last-child {
+  border-bottom: none;
 }
 
 .settings-row-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .settings-row-title {
   font-size: 14px;
   font-weight: 600;
+  color: var(--text-primary);
 }
 
 .settings-row-desc {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-muted);
 }
 
 .ios-switch {
   position: relative;
-  width: 46px;
+  display: inline-block;
+  width: 48px;
   height: 28px;
   flex-shrink: 0;
 }
@@ -830,7 +990,7 @@ html, body {
   position: absolute;
   inset: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
+  background: #39393d;
   transition: background-color 0.2s ease;
 }
 
@@ -842,178 +1002,191 @@ html, body {
   left: 3px;
   top: 3px;
   border-radius: 50%;
-  background: #fff;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
   transition: transform 0.2s ease;
 }
 
 .ios-switch input:checked + .ios-switch-slider {
-  background: #34c759;
+  background: var(--ios-yellow);
 }
 
 .ios-switch input:checked + .ios-switch-slider::before {
-  transform: translateX(18px);
+  transform: translateX(20px);
 }
 
-/* Modal Pratinjau & Galeri Lokal */
+/* ==========================================================================
+   5. Modal Pratinjau & Galeri Lokal
+   ========================================================================== */
 .preview-modal {
   position: fixed;
   inset: 0;
-  background: #000;
+  z-index: 100;
+  background: #0a0a0c;
   display: flex;
   flex-direction: column;
-  z-index: 70;
-  max-width: 520px;
-  margin: 0 auto;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .preview-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: calc(var(--safe-top) + 10px) 16px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .preview-close-btn {
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
   font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
 
 .preview-tabs {
-  display: flex;
-  gap: 6px;
-  background: rgba(255, 255, 255, 0.08);
+  display: inline-flex;
   padding: 3px;
   border-radius: 999px;
+  background: var(--surface-elevated);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .preview-tab-btn {
-  padding: 5px 14px;
+  padding: 6px 14px;
   border-radius: 999px;
   border: none;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .preview-tab-btn.active {
-  background: #fff;
-  color: #000;
+  background: var(--ios-yellow);
+  color: #000000;
 }
 
 .preview-live-pill {
-  padding: 3px 9px;
+  padding: 4px 9px;
   border-radius: 999px;
-  background: rgba(255, 214, 10, 0.2);
-  border: 1px solid rgba(255, 214, 10, 0.5);
+  background: rgba(255, 214, 10, 0.16);
+  border: 1px solid rgba(255, 214, 10, 0.45);
   color: var(--ios-yellow);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 800;
 }
 
+/* Panel Pratinjau Tunggal */
 .single-preview-pane {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px calc(var(--safe-bottom) + 16px);
-  overflow: hidden;
+  padding: 12px 16px 20px;
+  overflow-y: auto;
 }
 
 .preview-filename {
-  font-size: 12px;
-  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 .preview-media-box {
   position: relative;
-  flex: 1;
   width: 100%;
+  max-width: 400px;
+  flex: 1;
+  max-height: 62vh;
   margin: 10px 0;
   border-radius: 18px;
   overflow: hidden;
-  background: #0c0c0e;
+  background: #000000;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.preview-media-box img,
-.preview-media-box video {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-}
-
-.preview-media-box video {
+#previewStillImg,
+#previewLiveVideo {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  opacity: 0;
-  transition: opacity 0.16s ease;
+  object-fit: contain;
 }
 
-.preview-media-box video.playing {
+#previewLiveVideo {
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+#previewLiveVideo.playing {
   opacity: 1;
 }
 
 .preview-hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ios-yellow);
   margin-bottom: 4px;
 }
 
 .preview-meta {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--text-muted);
-  margin-bottom: 10px;
+  text-align: center;
+  margin-bottom: 12px;
 }
 
 .preview-actions {
+  width: 100%;
+  max-width: 400px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
+  justify-content: center;
+  gap: 8px;
 }
 
 .preview-action-btn {
   flex: 1;
   padding: 11px 12px;
   border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-  font-size: 13px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .preview-action-btn.primary {
   background: var(--ios-yellow);
-  color: #000;
-  border-color: transparent;
+  border-color: var(--ios-yellow);
+  color: #000000;
 }
 
 .preview-action-btn.danger {
+  background: rgba(255, 59, 48, 0.16);
+  border-color: rgba(255, 59, 48, 0.4);
   color: #ff6961;
 }
 
-/* Grid Galeri Lokal */
+/* Panel Grid Galeri Lokal */
 .gallery-grid-pane {
   flex: 1;
   display: flex;
   flex-direction: column;
-  padding: 12px 16px calc(var(--safe-bottom) + 16px);
+  padding: 12px 14px 18px;
   overflow-y: auto;
 }
 
@@ -1023,14 +1196,16 @@ html, body {
   justify-content: space-between;
   margin-bottom: 12px;
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .clear-all-btn {
-  border: none;
-  background: transparent;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 59, 48, 0.45);
+  background: rgba(255, 59, 48, 0.14);
   color: #ff6961;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -1042,21 +1217,22 @@ html, body {
   justify-content: center;
   text-align: center;
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 13px;
+  padding: 24px;
 }
 
 .gallery-grid-container {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  gap: 8px;
 }
 
 .gallery-card {
   position: relative;
-  aspect-ratio: 1 / 1;
-  border-radius: 10px;
+  aspect-ratio: 3 / 4;
+  border-radius: 12px;
   overflow: hidden;
-  background: #141416;
+  background: var(--surface-elevated);
   cursor: pointer;
 }
 
@@ -1068,27 +1244,30 @@ html, body {
 
 .gallery-card-badge {
   position: absolute;
-  bottom: 5px;
-  left: 5px;
+  bottom: 6px;
+  left: 6px;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: 6px;
   background: rgba(0, 0, 0, 0.72);
   color: var(--ios-yellow);
-  font-size: 9px;
+  font-size: 9.5px;
   font-weight: 800;
 }
 
 .gallery-card-del {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: 5px;
+  right: 5px;
   width: 22px;
   height: 22px;
   border-radius: 50%;
   border: none;
   background: rgba(0, 0, 0, 0.68);
-  color: #fff;
+  color: #ffffff;
   font-size: 14px;
   line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
