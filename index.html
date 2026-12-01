@@ -6,381 +6,396 @@
   <meta name="theme-color" content="#000000" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>MyJepret</title>
+  <title>MyJepret • Kamera Live Photo &amp; Video</title>
   <link rel="stylesheet" href="style.css" />
-  <script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js"></script>
+  <!-- MediaPipe Tasks Vision untuk segmentasi subjek Potret (fallback otomatis ke mode optik jika offline) -->
+  <script type="module">
+    try {
+      const mp = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+      window.__MyJepretMediaPipe = mp;
+      window.dispatchEvent(new Event('myjepret-mediapipe-ready'));
+    } catch {}
+  </script>
 </head>
 <body>
+  <!-- Retina Flash Layar Penuh untuk Kamera Depan (Selfie) -->
   <div id="retinaFlashOverlay" class="retina-flash-overlay" aria-hidden="true"></div>
 
-  <div id="cameraShell" class="ios-camera-shell" data-ratio="3:4" data-camera-mode="photo" data-recording="false">
-    <!-- Top Bar Bulat Minimalis (Timer Muncul Hanya Saat Merekam • Kanan: Bukaan • Rasio • Live • Pengaturan) -->
+  <main id="cameraShell" class="camera-shell" data-ratio="3:4" data-camera-mode="photo" data-recording="false">
+    <!-- Top Bar Gaya iPhone -->
     <header class="ios-top-bar">
-      <button id="btnFlash" class="ios-circle-btn" type="button" data-mode="off" aria-label="Mode Flash">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
-          <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
-          <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-        </svg>
-      </button>
+      <div class="top-left-group">
+        <!-- Tombol Flash Bulat 3 Mode: Mati, Otomatis, Nyala -->
+        <button id="btnFlash" class="ios-circle-btn" data-mode="off" aria-label="Mode Flash">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+            <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
+            <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+        </button>
 
-      <div id="videoTimerPill" class="ios-timer-pill hidden" aria-live="polite">
+        <!-- Pill Pemilih Mode Flash (Mati / Otomatis / Nyala - Tanpa Teks) -->
+        <div id="flashPickerTray" class="flash-picker-tray hidden" role="group" aria-label="Pilih Mode Flash">
+          <button type="button" class="flash-opt-btn active" data-flash-val="off" aria-label="Flash Mati">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
+              <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
+              <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button type="button" class="flash-opt-btn" data-flash-val="auto" aria-label="Flash Otomatis">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
+              <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
+              <text x="16.2" y="21" fill="currentColor" font-size="8.5" font-weight="800" font-family="system-ui, sans-serif">A</text>
+            </svg>
+          </button>
+          <button type="button" class="flash-opt-btn" data-flash-val="on" aria-label="Flash Nyala">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
+              <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Indikator Durasi Rekaman Video (Tengah Atas Saat Merekam) -->
+      <div id="videoTimerPill" class="video-timer-pill hidden" aria-live="polite">
         <span class="rec-dot"></span>
         <span id="videoTimerText">00:00</span>
       </div>
 
-      <div class="ios-top-right">
-        <button id="btnPortraitAperture" class="ios-circle-btn hidden" type="button" aria-label="Bukaan Lensa Potret">
-          <span id="apertureLabel">ƒ2.8</span>
+      <!-- Grup Tombol Kanan Atas (Bentuk Bulat Seragam) -->
+      <div class="top-right-group">
+        <!-- Tombol Bukaan Bokeh Potret (f/2.8) -->
+        <button id="btnPortraitAperture" class="ios-circle-btn hidden" aria-label="Atur Blur Potret">
+          <span id="apertureLabel" class="circle-btn-text">ƒ2.8</span>
         </button>
 
-        <button id="btnRatio" class="ios-circle-btn" type="button" data-ratio="3:4" aria-label="Rasio Aspek">
-          <span id="ratioLabel">4:3</span>
-        </button>
-
-        <button id="btnLiveToggle" class="ios-circle-btn" type="button" aria-label="Live Photo">
+        <!-- Tombol Hitung Mundur (Timer: Off, 2d, 5d, 10d) -->
+        <button id="btnTimer" class="ios-circle-btn" data-timer="0" aria-label="Timer Hitung Mundur">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
-            <circle cx="12" cy="12" r="2.6" fill="currentColor"/>
-            <circle cx="12" cy="12" r="6" stroke="currentColor" stroke-width="1.6"/>
-            <circle cx="12" cy="12" r="9.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.2 2.2"/>
+            <circle cx="12" cy="13" r="7.5" stroke="currentColor" stroke-width="1.9"/>
+            <path d="M9.5 3.2H14.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+            <path d="M12 3.2V5.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+            <path d="M12 13L15.2 9.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
           </svg>
         </button>
 
-        <button id="btnSettings" class="ios-circle-btn" type="button" aria-label="Pengaturan Kamera">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        <!-- Pill Pemilih Durasi Hitung Mundur (Off / 2d / 5d / 10d) -->
+        <div id="timerPickerTray" class="timer-picker-tray hidden" role="group" aria-label="Pilih Durasi Timer">
+          <button type="button" class="timer-opt-btn active" data-timer-val="0" aria-label="Timer Mati">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
+              <circle cx="12" cy="13" r="7" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M12 13L14.8 10.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button type="button" class="timer-opt-btn" data-timer-val="2" aria-label="Timer 2 Detik">2d</button>
+          <button type="button" class="timer-opt-btn" data-timer-val="5" aria-label="Timer 5 Detik">5d</button>
+          <button type="button" class="timer-opt-btn" data-timer-val="10" aria-label="Timer 10 Detik">10d</button>
+        </div>
+
+        <!-- Tombol Rasio Aspek (Bulat) -->
+        <button id="btnRatio" class="ios-circle-btn" data-ratio="3:4" aria-label="Ubah Rasio Aspek">
+          <span id="ratioLabel" class="circle-btn-text">4:3</span>
+        </button>
+
+        <!-- Tombol Live Photo (Bulat, Default Nonaktif) -->
+        <button id="btnLiveToggle" class="ios-circle-btn" aria-label="Aktif atau Nonaktifkan Live Photo">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none">
+            <circle cx="12" cy="12" r="2.6" fill="currentColor"/>
+            <circle cx="12" cy="12" r="6" stroke="currentColor" stroke-width="1.7"/>
+            <circle cx="12" cy="12" r="9.3" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.1 2.2"/>
+          </svg>
+        </button>
+
+        <!-- Tombol Pengaturan Kamera (Bulat) -->
+        <button id="btnSettings" class="ios-circle-btn" aria-label="Pengaturan Kamera">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+            <circle cx="12" cy="12" r="3.1" stroke="currentColor" stroke-width="1.9"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
       </div>
     </header>
 
-    <!-- Area Bingkai Viewfinder (Berubah Dinamis 3:4 • 1:1 • 9:16) -->
-    <div class="ios-stage-wrapper">
-      <main id="viewfinderStage" class="ios-viewfinder-stage" data-ratio="3:4" data-camera-mode="photo">
-        <video id="viewfinder" autoplay playsinline muted></video>
-        <canvas id="portraitPreviewCanvas" class="portrait-preview-canvas hidden" aria-hidden="true"></canvas>
-        <canvas id="lensTransitionCanvas" class="lens-transition-canvas" aria-hidden="true"></canvas>
-        <div id="modeBlurOverlay" class="mode-blur-overlay" aria-hidden="true"></div>
-        <div id="cameraGridOverlay" class="camera-grid-overlay hidden" aria-hidden="true">
-          <span></span><span></span><span></span><span></span>
+    <!-- Viewfinder Utama -->
+    <section id="viewfinderStage" class="viewfinder-stage" data-ratio="3:4" data-camera-mode="photo">
+      <video id="viewfinder" autoplay playsinline muted></video>
+
+      <!-- Overlay Pratinjau Bokeh Potret Real-Time -->
+      <canvas id="portraitPreviewCanvas" class="portrait-preview-canvas hidden" aria-hidden="true"></canvas>
+
+      <!-- Kanvas Jembatan Animasi Smooth Saat Berpindah Lensa Fisik (0.6x <-> 1x) -->
+      <canvas id="lensTransitionCanvas" class="lens-transition-canvas" aria-hidden="true"></canvas>
+
+      <!-- Efek Blur Halus Saat Berpindah Mode Kamera -->
+      <div id="modeBlurOverlay" class="mode-blur-overlay" aria-hidden="true"></div>
+
+      <!-- Garis Bantu Komposisi 3x3 (Grid) -->
+      <div id="cameraGridOverlay" class="camera-grid-overlay hidden" aria-hidden="true">
+        <span class="grid-line grid-v1"></span>
+        <span class="grid-line grid-v2"></span>
+        <span class="grid-line grid-h1"></span>
+        <span class="grid-line grid-h2"></span>
+      </div>
+
+      <!-- Overlay Hitung Mundur Besar di Tengah Layar -->
+      <div id="countdownOverlay" class="countdown-overlay hidden" aria-live="assertive" aria-hidden="true">
+        <span id="countdownNumber" class="countdown-number">3</span>
+      </div>
+
+      <!-- Bingkai Efek Depth Potret -->
+      <div id="portraitDepthOverlay" class="portrait-depth-overlay hidden" aria-hidden="true"></div>
+
+      <!-- Kotak Fokus & Cahaya Gaya iPhone + Ikon Gembok Kunci AE/AF -->
+      <div id="focusRing" class="focus-ring" aria-hidden="true">
+        <div class="focus-square"></div>
+        <div class="focus-sun-track">
+          <span id="focusSunIcon" class="focus-sun">☀</span>
         </div>
-        <div id="portraitDepthOverlay" class="portrait-depth-overlay hidden" aria-hidden="true"></div>
-
-        <!-- Cincin Fokus + Penggeser Cahaya Matahari + Tombol Kunci Gembok -->
-        <div id="focusRing" class="ios-focus-ring" aria-hidden="true">
-          <div class="focus-exposure-rail">
-            <div class="focus-exposure-line focus-exposure-line-top"></div>
-            <div id="focusSunIcon" class="focus-sun-icon">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                <circle cx="12" cy="12" r="4" fill="currentColor"/>
-                <line x1="12" y1="2" x2="12" y2="4.5"/>
-                <line x1="12" y1="19.5" x2="12" y2="22"/>
-                <line x1="2" y1="12" x2="4.5" y2="12"/>
-                <line x1="19.5" y1="12" x2="22" y2="12"/>
-                <line x1="4.93" y1="4.93" x2="6.7" y2="6.7"/>
-                <line x1="17.3" y1="17.3" x2="19.07" y2="19.07"/>
-                <line x1="19.07" y1="4.93" x2="17.3" y2="6.7"/>
-                <line x1="6.7" y1="17.3" x2="4.93" y2="19.07"/>
-              </svg>
-            </div>
-            <div class="focus-exposure-line focus-exposure-line-bottom"></div>
-          </div>
-
-          <button id="btnFocusLockToggle" class="focus-lock-btn" type="button" aria-pressed="false" aria-label="Kunci Fokus dan Cahaya">
-            <!-- Ikon Gembok Terbuka -->
-            <svg class="lock-icon-open" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="4" y="11" width="16" height="10" rx="2.5"/>
-              <path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>
-            </svg>
-            <!-- Ikon Gembok Terkunci -->
-            <svg class="lock-icon-closed" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="4" y="11" width="16" height="10" rx="2.5" fill="currentColor" fill-opacity="0.22"/>
-              <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
-            </svg>
-          </button>
-        </div>
-
-        <!-- Indikator Lensa & Mode -->
-        <div class="ios-vf-badges">
-          <span id="lensStatusBadge" class="vf-pill">1.0x</span>
-          <span id="recBufferBadge" class="vf-pill vf-pill-accent hidden">LIVE</span>
-        </div>
-
-        <!-- Badge Kunci Fokus & Cahaya (AE/AF Lock) -->
-        <div id="aeAfLockBadge" class="ae-af-lock-badge hidden" aria-live="polite">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="4" y="11" width="16" height="10" rx="2.5"/>
-            <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+        <button id="btnFocusLockToggle" type="button" class="focus-lock-btn" aria-label="Kunci Fokus dan Cahaya">
+          <!-- Gembok Terbuka (Default) -->
+          <svg class="lock-icon-open" viewBox="0 0 24 24" width="13" height="13" fill="none">
+            <rect x="5" y="11" width="14" height="10" rx="2.4" stroke="currentColor" stroke-width="2.1"/>
+            <path d="M8 11V7.5a4 4 0 0 1 7.6-1.7" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
           </svg>
-          <span>KUNCI AE/AF</span>
-        </div>
+          <!-- Gembok Terkunci (Kuning AE/AF Lock) -->
+          <svg class="lock-icon-closed" viewBox="0 0 24 24" width="13" height="13" fill="none">
+            <rect x="5" y="11" width="14" height="10" rx="2.4" fill="currentColor"/>
+            <path d="M8 11V7.5a4 4 0 0 1 8 0V11" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
 
-        <!-- Carousel 6 Pencahayaan Potret ala iPhone (Portrait Lighting) -->
-        <div id="portraitLightingDock" class="portrait-lighting-dock hidden" aria-label="Pencahayaan Potret">
-          <div id="portraitLightingLabel" class="portrait-lighting-label">CAHAYA ALAMI</div>
-          <div id="portraitLightingCarousel" class="portrait-lighting-carousel" role="radiogroup" aria-label="Efek Pencahayaan Potret">
-            <div id="portraitLightingTrack" class="portrait-lighting-track">
-              <!-- 1. Cahaya Alami -->
-              <button type="button" class="pl-item active" data-lighting="natural" data-label="CAHAYA ALAMI" aria-label="Cahaya Alami">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
-                  <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" />
-                  <circle cx="12" cy="12" r="3.2" />
-                </svg>
-              </button>
+      <!-- Lencana Kuning Kunci AE/AF di Atas Layar -->
+      <div id="aeAfLockBadge" class="aeaf-lock-badge hidden" aria-live="polite">
+        KUNCI AE/AF
+      </div>
 
-              <!-- 2. Cahaya Studio -->
-              <button type="button" class="pl-item" data-lighting="studio" data-label="CAHAYA STUDIO" aria-label="Cahaya Studio">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
-                  <circle cx="12" cy="12" r="8" />
-                  <circle cx="12" cy="10" r="3" />
-                  <path d="M7.5 17.5a5 5 0 0 1 9 0" />
-                </svg>
-              </button>
+      <!-- Status Lensa & LIVE Pill -->
+      <div class="vf-top-badges">
+        <span id="lensStatusBadge" class="vf-pill">1.0x</span>
+        <span id="recBufferBadge" class="vf-pill live-rec-pill hidden">LIVE</span>
+      </div>
 
-              <!-- 3. Cahaya Kontur -->
-              <button type="button" class="pl-item" data-lighting="contour" data-label="CAHAYA KONTUR" aria-label="Cahaya Kontur">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
-                  <circle cx="12" cy="12" r="8" />
-                  <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" fill-opacity="0.35" stroke="none" />
-                  <circle cx="12" cy="12" r="4" />
-                </svg>
-              </button>
-
-              <!-- 4. Cahaya Panggung -->
-              <button type="button" class="pl-item" data-lighting="stage" data-label="CAHAYA PANGGUNG" aria-label="Cahaya Panggung">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
-                  <circle cx="12" cy="12" r="8.5" fill="#000000" />
-                  <circle cx="12" cy="10.2" r="2.7" fill="currentColor" stroke="none" />
-                  <path d="M7.5 17.2a4.8 4.8 0 0 1 9 0" fill="currentColor" stroke="none" />
-                </svg>
-              </button>
-
-              <!-- 5. Panggung Mono -->
-              <button type="button" class="pl-item" data-lighting="stage-mono" data-label="PANGGUNG MONO" aria-label="Panggung Mono">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
-                  <circle cx="12" cy="12" r="8.5" fill="#000000" />
-                  <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" fill-opacity="0.22" stroke="none" />
-                  <circle cx="12" cy="10.2" r="2.7" fill="currentColor" stroke="none" />
-                  <path d="M7.5 17.2a4.8 4.8 0 0 1 9 0" fill="currentColor" stroke="none" />
-                </svg>
-              </button>
-
-              <!-- 6. Cahaya High-Key Mono -->
-              <button type="button" class="pl-item" data-lighting="highkey-mono" data-label="CAHAYA HIGH-KEY MONO" aria-label="Cahaya High-Key Mono">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6">
-                  <circle cx="12" cy="12" r="8.5" fill="#ffffff" stroke="#ffffff" />
-                  <circle cx="12" cy="10.2" r="2.7" fill="#1c1c1e" stroke="none" />
-                  <path d="M7.5 17.2a4.8 4.8 0 0 1 9 0" fill="#1c1c1e" stroke="none" />
-                </svg>
-              </button>
-            </div>
+      <!-- Portrait Lighting Carousel Gaya iPhone (Muncul di Mode Potret) -->
+      <div id="portraitLightingDock" class="portrait-lighting-dock hidden" aria-label="Efek Pencahayaan Potret">
+        <div id="portraitLightingLabel" class="portrait-lighting-label">CAHAYA ALAMI</div>
+        <div id="portraitLightingCarousel" class="portrait-lighting-carousel">
+          <div id="portraitLightingTrack" class="portrait-lighting-track" role="radiogroup" aria-label="Pilih Pencahayaan Potret">
+            <!-- 1. Cahaya Alami -->
+            <button type="button" class="pl-item active" data-lighting="natural" role="radio" aria-checked="true" aria-label="Cahaya Alami">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+                <circle cx="12" cy="12" r="8.2" stroke="currentColor" stroke-width="1.6"/>
+                <circle cx="12" cy="10" r="2.7" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M7.6 17.2c.9-2.2 2.6-3.3 4.4-3.3s3.5 1.1 4.4 3.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <!-- 2. Cahaya Studio -->
+            <button type="button" class="pl-item" data-lighting="studio" role="radio" aria-checked="false" aria-label="Cahaya Studio">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+                <circle cx="12" cy="12" r="8.2" stroke="currentColor" stroke-width="1.6"/>
+                <circle cx="12" cy="12" r="5.2" stroke="currentColor" stroke-width="1.2" stroke-dasharray="1.8 1.8"/>
+                <circle cx="12" cy="10.2" r="2.4" fill="currentColor"/>
+                <path d="M8.3 16.5c.8-1.9 2.2-2.8 3.7-2.8s2.9.9 3.7 2.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <!-- 3. Cahaya Kontur -->
+            <button type="button" class="pl-item" data-lighting="contour" role="radio" aria-checked="false" aria-label="Cahaya Kontur">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+                <polygon points="12,3.4 19.4,7.7 19.4,16.3 12,20.6 4.6,16.3 4.6,7.7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                <circle cx="12" cy="10.3" r="2.4" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M8.2 16.6c.8-1.8 2.2-2.7 3.8-2.7s3 .9 3.8 2.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <!-- 4. Cahaya Panggung -->
+            <button type="button" class="pl-item" data-lighting="stage" role="radio" aria-checked="false" aria-label="Cahaya Panggung">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+                <circle cx="12" cy="12" r="8.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6"/>
+                <circle cx="12" cy="12" r="5.5" stroke="currentColor" stroke-width="1.4"/>
+                <circle cx="12" cy="10.3" r="2.1" fill="currentColor"/>
+                <path d="M8.8 16.2c.7-1.6 1.9-2.4 3.2-2.4s2.5.8 3.2 2.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <!-- 5. Panggung Mono -->
+            <button type="button" class="pl-item" data-lighting="stage-mono" role="radio" aria-checked="false" aria-label="Panggung Mono">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+                <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6"/>
+                <path d="M12 3.5A8.5 8.5 0 0 1 12 20.5Z" fill="currentColor" fill-opacity="0.32"/>
+                <circle cx="12" cy="12" r="5.3" stroke="currentColor" stroke-width="1.4"/>
+                <circle cx="12" cy="10.3" r="2.1" fill="currentColor"/>
+                <path d="M8.8 16.2c.7-1.6 1.9-2.4 3.2-2.4s2.5.8 3.2 2.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <!-- 6. Cahaya High-Key Mono -->
+            <button type="button" class="pl-item" data-lighting="highkey-mono" role="radio" aria-checked="false" aria-label="Cahaya High-Key Mono">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+                <circle cx="12" cy="12" r="8.5" fill="currentColor" stroke="currentColor" stroke-width="1.6"/>
+                <circle cx="12" cy="10.2" r="2.3" fill="#000000"/>
+                <path d="M8.4 16.4c.8-1.8 2.1-2.6 3.6-2.6s2.8.8 3.6 2.6" stroke="#000000" stroke-width="1.7" stroke-linecap="round"/>
+              </svg>
+            </button>
           </div>
         </div>
-
-        <!-- Pill Pilihan Flash (Off • Auto • Nyala/Kedip) -->
-        <div id="flashPickerTray" class="flash-picker-tray hidden" role="radiogroup" aria-label="Pilihan Flash">
-          <button type="button" class="flash-opt-btn active" data-flash-val="off" aria-label="Flash Mati">
-            <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
-              <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
-              <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-            </svg>
-          </button>
-
-          <button type="button" class="flash-opt-btn" data-flash-val="auto" aria-label="Flash Otomatis">
-            <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
-              <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
-              <text x="16.2" y="21" fill="currentColor" font-size="8.5" font-weight="800" font-family="system-ui, sans-serif">A</text>
-            </svg>
-          </button>
-
-          <button type="button" class="flash-opt-btn" data-flash-val="on" aria-label="Flash Nyala">
-            <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
-              <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
-            </svg>
-          </button>
-        </div>
-
-        <!-- Fallback Jika Kamera Gagal Dibuka -->
-        <div id="cameraFallback" class="camera-fallback hidden">
-          <p id="fallbackMessage">Kamera belum diizinkan atau sedang dipakai aplikasi lain.</p>
-          <button id="btnRetryCamera" type="button" class="retry-btn">Coba Lagi</button>
-        </div>
-      </main>
-    </div>
-
-    <!-- Kontrol Bawah: Slider Bukaan/Zoom • Dock Lensa • Carousel Mode • Galeri • Shutter • Putar Kamera -->
-    <footer class="ios-bottom-deck">
-      <!-- Slider Bukaan Lensa / Blur Potret (f/1.4 - f/8.0) -->
-      <div id="apertureSliderTray" class="ios-zoom-slider-tray hidden">
-        <span id="apertureSliderValue" class="zoom-slider-readout">ƒ2.8</span>
-        <input id="apertureRangeInput" type="range" min="1.4" max="8.0" step="0.2" value="2.8" aria-label="Penggeser Bukaan Potret" />
       </div>
 
-      <!-- Slider Zoom Halus -->
-      <div id="zoomSliderTray" class="ios-zoom-slider-tray hidden">
-        <span id="zoomSliderValue" class="zoom-slider-readout">1.0</span>
-        <input id="zoomRangeInput" type="range" min="0.6" max="5.0" step="0.1" value="1.0" aria-label="Penggeser Zoom" />
+      <!-- Slider Apertur Potret (f/1.4 - f/8.0) -->
+      <div id="apertureSliderTray" class="zoom-slider-tray hidden">
+        <span class="zoom-slider-readout">Kedalaman <strong id="apertureSliderValue">ƒ2.8</strong></span>
+        <input id="apertureRangeInput" type="range" min="1.4" max="8.0" step="0.1" value="2.8" aria-label="Slider Blur Potret" />
       </div>
 
-      <!-- Dock Lensa 0.6x • 1x • 2x -->
-      <div id="iosLensDock" class="ios-lens-dock" role="group" aria-label="Pilihan Lensa">
-        <button id="btnLens06" class="lens-dot-btn" type="button" data-zoom="0.6">0.6</button>
-        <button id="btnLens10" class="lens-dot-btn active" type="button" data-zoom="1.0">1</button>
-        <button id="btnLens20" class="lens-dot-btn" type="button" data-zoom="2.0">2</button>
+      <!-- Slider Zoom Presisi (Muncul saat Pinch atau Geser Dock) -->
+      <div id="zoomSliderTray" class="zoom-slider-tray hidden">
+        <span class="zoom-slider-readout"><strong id="zoomSliderValue">1.0</strong>x</span>
+        <input id="zoomRangeInput" type="range" min="0.6" max="5.0" step="0.1" value="1.0" aria-label="Slider Zoom Kamera" />
       </div>
 
-      <!-- Carousel Mode Geser Kiri-Kanan (Lurus Presisi di Tengah Atas Tombol Shutter) -->
+      <!-- Pemilih Lensa Gaya iPhone: 0.6 • 1x • 2 -->
+      <div id="iosLensDock" class="ios-lens-dock" role="group" aria-label="Pilih Lensa Kamera">
+        <button id="btnLens06" class="lens-chip" data-zoom="0.6" aria-label="Lensa Ultrawide 0.6x">0.6</button>
+        <button id="btnLens10" class="lens-chip active" data-zoom="1.0" aria-label="Lensa Utama 1x">1x</button>
+        <button id="btnLens20" class="lens-chip" data-zoom="2.0" aria-label="Lensa Tele 2x">2</button>
+      </div>
+
+      <!-- Fallback Izin Kamera -->
+      <div id="cameraFallback" class="camera-fallback hidden">
+        <p id="fallbackMessage">Mengakses kamera perangkat...</p>
+        <button id="btnRetryCamera" class="retry-btn">Izinkan &amp; Kalibrasi Lensa</button>
+      </div>
+    </section>
+
+    <!-- Area Kontrol Bawah Gaya iPhone (POTRET • FOTO • VIDEO) -->
+    <footer class="ios-bottom-dock">
       <div id="modeCarousel" class="ios-mode-carousel" role="tablist" aria-label="Mode Kamera">
         <div id="modeTrack" class="ios-mode-track" data-active-index="1">
-          <button type="button" class="ios-mode-item" data-mode="portrait">POTRET</button>
-          <button type="button" class="ios-mode-item active" data-mode="photo">FOTO</button>
-          <button type="button" class="ios-mode-item" data-mode="video">VIDEO</button>
+          <button class="ios-mode-item" data-mode="portrait" role="tab">POTRET</button>
+          <button class="ios-mode-item active" data-mode="photo" role="tab">FOTO</button>
+          <button class="ios-mode-item" data-mode="video" role="tab">VIDEO</button>
         </div>
       </div>
 
       <div class="ios-shutter-row">
-        <!-- Thumbnail Galeri Lokal -->
-        <button id="btnLastPhoto" class="ios-gallery-thumb-btn" type="button" aria-label="Buka Galeri Lokal">
-          <svg id="galleryPlaceholderIcon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8">
-            <rect x="3" y="4" width="18" height="16" rx="3"/>
-            <circle cx="8.5" cy="9.5" r="1.5"/>
-            <path d="M21 16l-5.2-5.2a1.5 1.5 0 00-2.1 0L6 18.5"/>
+        <!-- Thumbnail Galeri Lokal dengan Lencana Jumlah Item -->
+        <button id="btnLastPhoto" class="ios-gallery-thumb" aria-label="Buka Galeri MyJepret">
+          <svg id="galleryPlaceholderIcon" viewBox="0 0 24 24" width="22" height="22" fill="none">
+            <rect x="3" y="4" width="18" height="16" rx="3.5" stroke="currentColor" stroke-width="1.7"/>
+            <circle cx="8.5" cy="9.5" r="1.6" fill="currentColor"/>
+            <path d="M4.5 17.5L10 12.2L13.8 15.8L16.8 13L19.8 17.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <img id="lastThumbImg" class="hidden" alt="Foto terakhir" />
-          <span id="thumbTypeBadge" class="thumb-type-badge hidden">LIVE</span>
-          <span id="galleryCountBadge" class="gallery-count-badge hidden">1</span>
+          <span id="thumbTypeBadge" class="thumb-live-dot hidden">LIVE</span>
+          <span id="galleryCountBadge" class="gallery-count-badge hidden">0</span>
         </button>
 
         <!-- Tombol Shutter Utama -->
-        <button id="btnShutter" class="ios-shutter-btn" type="button" data-mode="photo" aria-label="Ambil Foto atau Rekam">
-          <span class="shutter-core"></span>
+        <button id="btnShutter" class="ios-shutter-btn" data-mode="photo" aria-label="Ambil Foto atau Rekam Video">
+          <span class="shutter-inner"></span>
         </button>
 
-        <!-- Tombol Balik Kamera Depan/Belakang -->
-        <button id="btnFlipCamera" class="ios-flip-btn" type="button" aria-label="Putar Kamera">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"/>
-            <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/>
+        <!-- Tombol Balik Kamera (Depan / Belakang) -->
+        <button id="btnFlipCamera" class="ios-flip-btn" aria-label="Ganti Kamera Depan atau Belakang">
+          <svg viewBox="0 0 24 24" width="23" height="23" fill="none">
+            <path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
       </div>
     </footer>
-  </div>
+  </main>
 
   <!-- Modal Pengaturan Kamera -->
-  <section id="settingsModal" class="settings-modal hidden" aria-modal="true" role="dialog" aria-label="Pengaturan Kamera">
+  <div id="settingsModal" class="preview-modal hidden" role="dialog" aria-modal="true" aria-label="Pengaturan Kamera">
     <div class="settings-sheet">
       <div class="settings-header">
-        <span class="settings-title">Pengaturan</span>
-        <button id="btnCloseSettings" class="preview-close-btn" type="button" aria-label="Tutup Pengaturan">✕</button>
+        <h2 class="settings-title">Pengaturan Kamera</h2>
+        <button id="btnCloseSettings" class="preview-nav-btn">Selesai</button>
       </div>
 
-      <div id="settingsBody" class="settings-body">
-        <label class="settings-row" for="toggleMirrorSelfie">
-          <div class="settings-row-text">
-            <span class="settings-row-title">Simpan Selfie Sebagai Dipratinjau</span>
-            <span class="settings-row-desc">Simpan foto &amp; video kamera depan tanpa membaliknya</span>
+      <div class="settings-list">
+        <label class="setting-row" for="toggleMirrorSelfie">
+          <div class="setting-copy">
+            <span class="setting-name">Simpan Selfie Dipratinjau</span>
+            <span class="setting-desc">Hasil foto &amp; video kamera depan mengikuti tampilan layar (mirror)</span>
           </div>
-          <span class="ios-switch">
-            <input id="toggleMirrorSelfie" type="checkbox" checked />
-            <span class="ios-switch-slider"></span>
-          </span>
+          <input type="checkbox" id="toggleMirrorSelfie" class="ios-switch" checked />
         </label>
 
-        <label class="settings-row" for="toggleHaptic">
-          <div class="settings-row-text">
-            <span class="settings-row-title">Umpan Balik Getaran</span>
-            <span class="settings-row-desc">Getaran halus saat menekan tombol kamera</span>
+        <label class="setting-row" for="toggleHaptic">
+          <div class="setting-copy">
+            <span class="setting-name">Getaran</span>
+            <span class="setting-desc">Umpan balik getaran lembut saat menekan rana dan tombol kontrol</span>
           </div>
-          <span class="ios-switch">
-            <input id="toggleHaptic" type="checkbox" checked />
-            <span class="ios-switch-slider"></span>
-          </span>
+          <input type="checkbox" id="toggleHaptic" class="ios-switch" checked />
         </label>
 
-        <label class="settings-row" for="toggleShutterSound">
-          <div class="settings-row-text">
-            <span class="settings-row-title">Suara Shutter</span>
-            <span class="settings-row-desc">Bunyi rana saat mengambil foto atau merekam</span>
+        <label class="setting-row" for="toggleShutterSound">
+          <div class="setting-copy">
+            <span class="setting-name">Suara Rana</span>
+            <span class="setting-desc">Bunyi klik kamera saat memotret atau mulai/selesai merekam</span>
           </div>
-          <span class="ios-switch">
-            <input id="toggleShutterSound" type="checkbox" checked />
-            <span class="ios-switch-slider"></span>
-          </span>
+          <input type="checkbox" id="toggleShutterSound" class="ios-switch" checked />
         </label>
 
-        <label class="settings-row" for="toggleGrid">
-          <div class="settings-row-text">
-            <span class="settings-row-title">Garis Kisi / Grid</span>
-            <span class="settings-row-desc">Tampilkan panduan komposisi 3×3 di layar</span>
+        <label class="setting-row" for="toggleGrid">
+          <div class="setting-copy">
+            <span class="setting-name">Grid</span>
+            <span class="setting-desc">Tampilkan garis bantu komposisi 3×3 di layar kamera</span>
           </div>
-          <span class="ios-switch">
-            <input id="toggleGrid" type="checkbox" />
-            <span class="ios-switch-slider"></span>
-          </span>
+          <input type="checkbox" id="toggleGrid" class="ios-switch" />
         </label>
       </div>
     </div>
-  </section>
+  </div>
 
-  <!-- Modal Pratinjau & Galeri Lokal -->
-  <section id="previewModal" class="preview-modal hidden" aria-modal="true" role="dialog">
-    <div class="preview-topbar">
-      <button id="btnClosePreview" class="preview-close-btn" type="button" aria-label="Tutup Galeri">✕</button>
-
-      <div class="preview-tabs">
-        <button id="tabSingleView" class="preview-tab-btn active" type="button">Pratinjau</button>
-        <button id="tabGalleryGrid" class="preview-tab-btn" type="button">
-          Galeri (<span id="tabGalleryCount">0</span>)
-        </button>
+  <!-- Modal Galeri Lokal & Pratinjau Media -->
+  <div id="previewModal" class="preview-modal hidden" role="dialog" aria-modal="true" aria-label="Galeri MyJepret">
+    <div class="preview-top-bar">
+      <button id="btnClosePreview" class="preview-nav-btn">‹ Kamera</button>
+      <div class="gallery-mode-tabs">
+        <button id="tabSingleView" class="gallery-tab active">Pratinjau</button>
+        <button id="tabGalleryGrid" class="gallery-tab">Semua (<span id="tabGalleryCount">0</span>)</button>
       </div>
-
       <span id="previewLiveBadge" class="preview-live-pill">LIVE</span>
     </div>
 
-    <!-- Panel Pratinjau Tunggal -->
+    <!-- Tampilan Pratinjau Tunggal -->
     <div id="singlePreviewPane" class="single-preview-pane">
-      <div id="previewFileName" class="preview-filename">MyJepret.jpg</div>
+      <div class="preview-sub-bar">
+        <span id="previewFileName" class="preview-filename">MyJepret.jpg</span>
+      </div>
 
       <div id="previewMediaBox" class="preview-media-box">
-        <img id="previewStillImg" alt="Hasil foto" />
-        <video id="previewLiveVideo" playsinline muted></video>
+        <img id="previewStillImg" alt="Hasil foto MyJepret" />
+        <video id="previewLiveVideo" playsinline muted preload="auto"></video>
+        <div id="previewHintText" class="preview-hint">Tahan gambar atau klik Putar Live</div>
       </div>
 
-      <p id="previewHintText" class="preview-hint">Tekan & tahan foto untuk memutar ulang gerak Live</p>
-      <div id="previewMetaInfo" class="preview-meta"></div>
-
-      <div class="preview-actions">
-        <button id="btnPlayLivePreview" class="preview-action-btn" type="button">▶ Putar Live</button>
-        <button id="btnDeleteCurrent" class="preview-action-btn danger" type="button">Hapus</button>
-        <button id="btnDownloadJpg" class="preview-action-btn primary" type="button">Simpan ke HP</button>
+      <div class="preview-bottom-bar">
+        <p id="previewMetaInfo" class="preview-meta">Live Photo • 1088×1440</p>
+        <div class="preview-actions">
+          <button id="btnPlayLivePreview" class="secondary-btn">▶ Putar Live</button>
+          <button id="btnDeleteCurrent" class="danger-btn" aria-label="Hapus item ini">Hapus</button>
+          <button id="btnDownloadJpg" class="primary-btn">Unduh</button>
+        </div>
       </div>
     </div>
 
-    <!-- Panel Grid Galeri Lokal -->
+    <!-- Tampilan Grid Semua Koleksi Galeri Lokal -->
     <div id="galleryGridPane" class="gallery-grid-pane hidden">
       <div class="gallery-grid-header">
-        <span id="galleryStorageInfo">0 file (0.0 MB)</span>
-        <button id="btnClearAllGallery" class="clear-all-btn" type="button">Hapus Semua</button>
+        <span id="galleryStorageInfo" class="gallery-storage-info">0 file tersimpan</span>
+        <button id="btnClearAllGallery" class="danger-text-btn">Hapus Semua</button>
       </div>
-
-      <div id="galleryEmptyState" class="gallery-empty-state">
-        Belum ada foto atau video tersimpan di galeri lokal.
+      <div id="galleryEmptyState" class="gallery-empty-state hidden">
+        <p>Belum ada foto atau video tersimpan di MyJepret.</p>
       </div>
-
       <div id="galleryGridContainer" class="gallery-grid-container"></div>
     </div>
-  </section>
+  </div>
 
+  <!-- Kanvas Offscreen untuk Ekspor Resolusi Penuh & Video -->
   <canvas id="bufferCanvas" class="hidden" aria-hidden="true"></canvas>
   <canvas id="videoRecordCanvas" class="hidden" aria-hidden="true"></canvas>
 
-  <!-- Loader Ringan MediaPipe Image Segmenter untuk Bokeh Potret AI -->
-  <script type="module">
-    import { ImageSegmenter, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
-    window.__MyJepretMediaPipe = { ImageSegmenter, FilesetResolver };
-    window.dispatchEvent(new Event('myjepret-mediapipe-ready'));
-  </script>
   <script src="script.js"></script>
 </body>
 </html>
