@@ -267,6 +267,19 @@
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+  function isFrontCameraActive() {
+    if (state.videoTrack && typeof state.videoTrack.getSettings === 'function') {
+      const trackFacing = state.videoTrack.getSettings().facingMode;
+      if (trackFacing === 'user') return true;
+      if (trackFacing === 'environment') return false;
+    }
+    return state.facingMode === 'user';
+  }
+
+  function shouldMirrorSavedSelfie() {
+    return isFrontCameraActive() && Boolean(state.settings.mirrorSelfie);
+  }
+
   function updateLiveBadgePill() {
     const showLive = state.cameraMode !== 'video' && state.liveEnabled;
     dom.recBufferBadge.textContent = 'LIVE';
@@ -723,7 +736,7 @@
   }
 
   function hasUltrawideSupport() {
-    if (state.facingMode !== 'environment') return false;
+    if (isFrontCameraActive()) return false;
     const hwMinZoomSupportsWide = state.supportsZoom && state.zoomRange.min < 0.95;
     return Boolean(state.hasUltrawide && state.ultrawideDeviceId) || hwMinZoomSupportsWide;
   }
@@ -1438,7 +1451,7 @@
     const { vid, srcW, srcH, sx, sy, sw, sh, midW, midH, blurPx } = computeBokehGeometry(tw, th);
     if (!vid || vid.readyState < 2) return false;
 
-    const isMirrored = state.facingMode === 'user';
+    const isMirrored = isFrontCameraActive();
     const lighting = state.portraitLighting;
     const isSolidBackdrop = lighting === 'stage' || lighting === 'stage-mono' || lighting === 'highkey-mono';
 
@@ -1529,7 +1542,7 @@
     if (!drawCroppedVideoFrame(portraitFgCanvas, portraitFgCtx, false)) return false;
 
     const { srcW, srcH, sx, sy, sw, sh, blurPx } = computeBokehGeometry(tw, th);
-    const isMirroredCapture = state.facingMode === 'user' && state.settings.mirrorSelfie;
+    const isMirroredCapture = shouldMirrorSavedSelfie();
     const lighting = state.portraitLighting;
     const isSolidBackdrop = lighting === 'stage' || lighting === 'stage-mono' || lighting === 'highkey-mono';
 
@@ -1892,7 +1905,7 @@
       const contrast = (1 + Math.abs(state.exposureBias) * 0.05).toFixed(3);
       targetCtx.filter = `brightness(${brightness}) contrast(${contrast})`;
     }
-    if (state.facingMode === 'user' && state.settings.mirrorSelfie) {
+    if (shouldMirrorSavedSelfie()) {
       targetCtx.translate(tw, 0);
       targetCtx.scale(-1, 1);
     }
@@ -2064,8 +2077,9 @@
   }
 
   function updateFlashButtonAvailability() {
-    const isUltrawideActive = state.facingMode === 'environment' && state.currentZoom < 0.98;
-    const flashUnavailable = isUltrawideActive || (state.facingMode === 'environment' && !state.supportsTorch);
+    const isRear = !isFrontCameraActive();
+    const isUltrawideActive = isRear && state.currentZoom < 0.98;
+    const flashUnavailable = isUltrawideActive || (isRear && !state.supportsTorch);
 
     dom.btnFlash.classList.toggle('disabled-lens', flashUnavailable);
     dom.btnFlash.disabled = flashUnavailable;
@@ -2140,6 +2154,12 @@
 
     state.stream = stream;
     state.videoTrack = stream.getVideoTracks()[0] || null;
+    if (state.videoTrack && typeof state.videoTrack.getSettings === 'function') {
+      const actualFacing = state.videoTrack.getSettings().facingMode;
+      if (actualFacing === 'user' || actualFacing === 'environment') {
+        state.facingMode = actualFacing;
+      }
+    }
     dom.viewfinder.srcObject = stream;
 
     try { await dom.viewfinder.play(); } catch {}
@@ -2276,7 +2296,7 @@
 
     if (showSlider) revealZoomSliderTemporarily();
 
-    if (state.facingMode === 'environment' && hasUltrawideSupport() && state.ultrawideDeviceId && state.mainRearDeviceId) {
+    if (!isFrontCameraActive() && hasUltrawideSupport() && state.ultrawideDeviceId && state.mainRearDeviceId) {
       const needsUltrawide = clampedZoom < 1.0;
       const targetSensorId = needsUltrawide ? state.ultrawideDeviceId : state.mainRearDeviceId;
 
@@ -2316,7 +2336,7 @@
 
     dom.viewfinder.style.transition = 'none';
 
-    const mirrorPrefix = state.facingMode === 'user' ? 'scaleX(-1) ' : '';
+    const mirrorPrefix = isFrontCameraActive() ? 'scaleX(-1) ' : '';
     const effectiveZoom = (zoomValue < 1.0 && state.ultrawideDeviceId) ? 1.0 : zoomValue;
 
     if (state.supportsZoom && (effectiveZoom >= 1.0 || state.zoomRange.min < 0.95)) {
@@ -2338,7 +2358,7 @@
 
   function updateZoomUI(displayZoom = state.currentZoom) {
     const z = displayZoom;
-    const isSelfie = state.facingMode === 'user';
+    const isSelfie = isFrontCameraActive();
     const showUltrawideBtn = !isSelfie && hasUltrawideSupport();
     const formatted = `${z.toFixed(1)}x`;
 
@@ -2379,7 +2399,7 @@
   // 5. Live Photo Recorder (Sinkron Rasio/Mirror/Potret Lighting dengan Foto)
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
-    if (state.facingMode === 'user') {
+    if (isFrontCameraActive()) {
       dom.retinaFlashOverlay.classList.toggle('active', enabled);
       return;
     }
@@ -2410,7 +2430,7 @@
 
     const needsProcessedTrack =
       state.aspectRatio !== '3:4' ||
-      state.facingMode === 'user' ||
+      isFrontCameraActive() ||
       state.digitalCropZoom > 1.02 ||
       isPortrait ||
       (!state.focusCaps.exposureRange && Math.abs(state.exposureBias) >= 0.02);
@@ -2584,7 +2604,7 @@
     if (
       typeof window.MediaStreamTrackProcessor === 'function' &&
       typeof window.MediaStreamTrackGenerator === 'function' &&
-      state.facingMode === 'environment' &&
+      !isFrontCameraActive() &&
       state.digitalCropZoom <= 1.02 &&
       (state.focusCaps.exposureRange || Math.abs(state.exposureBias) < 0.02) &&
       state.videoTrack
@@ -2819,7 +2839,7 @@
 
     const hardwareCapable =
       !dom.btnFlash.disabled &&
-      (state.facingMode === 'user' || state.supportsTorch);
+      (isFrontCameraActive() || state.supportsTorch);
 
     let shouldTriggerFlash = false;
     if (hardwareCapable && state.flashMode !== 'off') {
@@ -3456,6 +3476,7 @@
         state.settings.mirrorSelfie = Boolean(e.target.checked);
         triggerHaptic(10);
         saveCameraSettings();
+        applySmoothZoom(state.currentZoom);
       });
     }
 
@@ -3490,7 +3511,7 @@
       triggerHaptic(12);
       dom.flashPickerTray.classList.add('hidden');
       closeTimerPicker();
-      state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+      state.facingMode = isFrontCameraActive() ? 'environment' : 'user';
       await startCamera({
         deviceId: state.facingMode === 'environment' ? state.mainRearDeviceId : null,
         targetZoom: 1.0
