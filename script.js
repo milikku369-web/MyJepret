@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Fast Natural AI Portrait Bokeh
+   MyJepret — Mesin Kamera iPhone UI + Ultra-Light AI Portrait Bokeh
    ========================================================================== */
 
 (() => {
@@ -172,7 +172,7 @@
     zoomAnimRaf: null,
     zoomTrayHideTimer: null,
 
-    // AI Portrait Bokeh (MediaPipe Image Segmenter + Fast Pyramid Bokeh)
+    // AI Portrait Bokeh (Ultra-Light Background-Only Overlay Preview + Full HD Capture)
     portraitAperture: 2.8, // f/1.4 (blur tebal) .. f/8.0 (blur tipis)
     segmenter: null,
     segmenterLoading: false,
@@ -226,8 +226,9 @@
 
   const bufferCtx = dom.bufferCanvas.getContext('2d', { alpha: false, willReadFrequently: false });
   const transCtx = dom.lensTransitionCanvas.getContext('2d', { alpha: false });
+  // Alpha aktif pada portraitPreviewCtx agar area subjek transparan dan video 60fps di belakangnya terlihat langsung
   const portraitPreviewCtx = dom.portraitPreviewCanvas
-    ? dom.portraitPreviewCanvas.getContext('2d', { alpha: false, desynchronized: true })
+    ? dom.portraitPreviewCanvas.getContext('2d', { alpha: true, desynchronized: true })
     : null;
   const videoRecordCtx = dom.videoRecordCanvas
     ? dom.videoRecordCanvas.getContext('2d', { alpha: false, desynchronized: true })
@@ -1079,7 +1080,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0E. Fast Natural AI Portrait Bokeh (Pyramid Downscale + Edge-Safe Mask)
+  // 0E. Ultra-Light AI Portrait Bokeh (Background-Only Overlay Preview)
   // --------------------------------------------------------------------------
   function getPortraitBlurFactor() {
     // 0.0 (f/8.0 blur sangat tipis) .. 1.0 (f/1.4 blur kuat & lembut)
@@ -1169,7 +1170,6 @@
 
       for (let i = 0; i < totalPixels; i++) {
         const c = conf[i];
-        // Kurva transisi alami: latar < 0.35 transparan, subjek > 0.78 solid penuh
         let alpha = 0;
         if (c > 0.35) {
           if (c >= 0.78) {
@@ -1177,7 +1177,6 @@
             subjectPixelCount++;
           } else {
             const norm = (c - 0.35) / 0.43;
-            // Smoothstep curve agar batas rambut & bahu sangat halus
             const smooth = norm * norm * (3 - 2 * norm);
             alpha = Math.round(smooth * 255);
             if (norm > 0.5) subjectPixelCount++;
@@ -1192,7 +1191,6 @@
 
       segMaskCtx.putImageData(segImageDataCache, 0, 0);
 
-      // Jika subjek tidak terdeteksi (< 3% area layar), matikan masker agar gambar tetap tajam alami
       if (subjectPixelCount < totalPixels * 0.03) {
         if (typeof maskObj.close === 'function') maskObj.close();
         if (typeof result.close === 'function') result.close();
@@ -1200,7 +1198,7 @@
         return false;
       }
 
-      // Feathering 2-pass berbasis bilinear downscale-upscale (jauh lebih cepat & alami daripada CSS blur)
+      // Feathering 2-pass berbasis bilinear downscale-upscale
       const halfW = Math.max(32, mw >> 1);
       const halfH = Math.max(32, mh >> 1);
       segFeatherCtx.clearRect(0, 0, mw, mh);
@@ -1219,61 +1217,8 @@
     }
   }
 
-  function renderPortraitBokehToCanvas(targetCanvas, targetCtx, { includeVignette = true } = {}) {
-    const tw = targetCanvas.width;
-    const th = targetCanvas.height;
-    if (!tw || !th) return false;
-
-    // Jika masker subjek belum siap atau tidak ada orang di bingkai, tampilkan frame tajam normal
-    if (!state.hasValidPortraitMask || !segFeatherCanvas.width) {
-      return drawCroppedVideoFrame(targetCanvas, targetCtx, includeVignette);
-    }
-
-    if (portraitFgCanvas.width !== tw || portraitFgCanvas.height !== th) {
-      portraitFgCanvas.width = tw;
-      portraitFgCanvas.height = th;
-    }
-
-    // 1. Gambar frame tajam penuh pada kanvas foreground
-    if (!drawCroppedVideoFrame(portraitFgCanvas, portraitFgCtx, false)) return false;
-
-    // 2. Buat latar belakang bokeh optik menggunakan Pyramid Downscale Blur (super cepat, GPU bilinear)
-    const blurStrength = getPortraitBlurFactor(); // 0..1
-    const tinyLongSide = Math.round(150 - blurStrength * 102); // f/8.0 -> 150px, f/1.4 -> 48px
-    const midLongSide = Math.round(tinyLongSide * 2.1);
-
-    const aspect = tw / th;
-    const tinyW = tw >= th ? tinyLongSide : Math.max(24, Math.round(tinyLongSide * aspect));
-    const tinyH = th > tw ? tinyLongSide : Math.max(24, Math.round(tinyLongSide / aspect));
-    const midW = tw >= th ? midLongSide : Math.max(48, Math.round(midLongSide * aspect));
-    const midH = th > tw ? midLongSide : Math.max(48, Math.round(midLongSide / aspect));
-
-    if (bokehTinyCanvas.width !== tinyW || bokehTinyCanvas.height !== tinyH) {
-      bokehTinyCanvas.width = tinyW;
-      bokehTinyCanvas.height = tinyH;
-    }
-    if (bokehMidCanvas.width !== midW || bokehMidCanvas.height !== midH) {
-      bokehMidCanvas.width = midW;
-      bokehMidCanvas.height = midH;
-    }
-
-    bokehMidCtx.imageSmoothingEnabled = true;
-    bokehMidCtx.imageSmoothingQuality = 'high';
-    bokehTinyCtx.imageSmoothingEnabled = true;
-    bokehTinyCtx.imageSmoothingQuality = 'high';
-
-    // Tahap piramida: Full -> Mid -> Tiny -> Mid -> Target (menghasilkan bokeh creamy tanpa garis kotak)
-    bokehMidCtx.drawImage(portraitFgCanvas, 0, 0, midW, midH);
-    bokehTinyCtx.drawImage(bokehMidCanvas, 0, 0, tinyW, tinyH);
-    bokehMidCtx.drawImage(bokehTinyCanvas, 0, 0, midW, midH);
-
-    targetCtx.save();
-    targetCtx.imageSmoothingEnabled = true;
-    targetCtx.imageSmoothingQuality = 'high';
-    targetCtx.drawImage(bokehMidCanvas, 0, 0, tw, th);
-    targetCtx.restore();
-
-    // 3. Potong subjek tajam menggunakan masker AI + sedikit perluasan (1.012x) agar tepi halo terserap subjek
+  // Hitung koordinat crop & ukuran piramida bokeh
+  function computeBokehGeometry(tw, th) {
     const vid = dom.viewfinder;
     const srcW = vid.videoWidth || segFeatherCanvas.width;
     const srcH = vid.videoHeight || segFeatherCanvas.height;
@@ -1299,6 +1244,119 @@
       sh = zoomedSh;
     }
 
+    const blurStrength = getPortraitBlurFactor();
+    const tinyLongSide = Math.round(140 - blurStrength * 96);
+    const midLongSide = Math.round(tinyLongSide * 2.0);
+    const tinyW = tw >= th ? tinyLongSide : Math.max(20, Math.round(tinyLongSide * targetAspect));
+    const tinyH = th > tw ? tinyLongSide : Math.max(20, Math.round(tinyLongSide / targetAspect));
+    const midW = tw >= th ? midLongSide : Math.max(40, Math.round(midLongSide * targetAspect));
+    const midH = th > tw ? midLongSide : Math.max(40, Math.round(midLongSide / targetAspect));
+
+    if (bokehTinyCanvas.width !== tinyW || bokehTinyCanvas.height !== tinyH) {
+      bokehTinyCanvas.width = tinyW;
+      bokehTinyCanvas.height = tinyH;
+    }
+    if (bokehMidCanvas.width !== midW || bokehMidCanvas.height !== midH) {
+      bokehMidCanvas.width = midW;
+      bokehMidCanvas.height = midH;
+    }
+
+    return { vid, srcW, srcH, sx, sy, sw, sh, tinyW, tinyH, midW, midH };
+  }
+
+  // Mode Pratinjau Super Ringan: HANYA render layer bokeh berlubang transparan pada subjek.
+  // Video asli di bawah kanvas berjalan 60fps murni tanpa disalin tiap frame!
+  function renderPortraitBackgroundOnlyOverlay(targetCanvas, targetCtx) {
+    const tw = targetCanvas.width;
+    const th = targetCanvas.height;
+    if (!tw || !th || !state.hasValidPortraitMask || !segFeatherCanvas.width) return false;
+
+    const { vid, srcW, srcH, sx, sy, sw, sh, tinyW, tinyH, midW, midH } = computeBokehGeometry(tw, th);
+    if (!vid || vid.readyState < 2) return false;
+
+    bokehMidCtx.imageSmoothingEnabled = true;
+    bokehMidCtx.imageSmoothingQuality = 'low';
+    bokehTinyCtx.imageSmoothingEnabled = true;
+    bokehTinyCtx.imageSmoothingQuality = 'low';
+
+    bokehMidCtx.save();
+    if (state.facingMode === 'user') {
+      bokehMidCtx.translate(midW, 0);
+      bokehMidCtx.scale(-1, 1);
+    }
+    bokehMidCtx.drawImage(vid, sx, sy, sw, sh, 0, 0, midW, midH);
+    bokehMidCtx.restore();
+
+    bokehTinyCtx.drawImage(bokehMidCanvas, 0, 0, tinyW, tinyH);
+    bokehMidCtx.drawImage(bokehTinyCanvas, 0, 0, midW, midH);
+
+    targetCtx.save();
+    targetCtx.globalCompositeOperation = 'source-over';
+    targetCtx.clearRect(0, 0, tw, th);
+    targetCtx.imageSmoothingEnabled = true;
+    targetCtx.imageSmoothingQuality = 'medium';
+    targetCtx.drawImage(bokehMidCanvas, 0, 0, tw, th);
+
+    // Lubangi area subjek agar video tajam 60fps di belakangnya muncul langsung
+    const scaleX = segFeatherCanvas.width / srcW;
+    const scaleY = segFeatherCanvas.height / srcH;
+    targetCtx.globalCompositeOperation = 'destination-out';
+    if (state.facingMode === 'user') {
+      targetCtx.translate(tw, 0);
+      targetCtx.scale(-1, 1);
+    }
+    const expandX = tw * 0.005;
+    const expandY = th * 0.005;
+    targetCtx.drawImage(
+      segFeatherCanvas,
+      sx * scaleX,
+      sy * scaleY,
+      sw * scaleX,
+      sh * scaleY,
+      -expandX,
+      -expandY,
+      tw + expandX * 2,
+      th + expandY * 2
+    );
+    targetCtx.restore();
+
+    return true;
+  }
+
+  // Mode Jepretan Penuh (Full HD): Gabungkan latar belakang bokeh + subjek resolusi penuh
+  function renderPortraitBokehToCanvas(targetCanvas, targetCtx, { includeVignette = true } = {}) {
+    const tw = targetCanvas.width;
+    const th = targetCanvas.height;
+    if (!tw || !th) return false;
+
+    if (!state.hasValidPortraitMask || !segFeatherCanvas.width) {
+      return drawCroppedVideoFrame(targetCanvas, targetCtx, includeVignette);
+    }
+
+    if (portraitFgCanvas.width !== tw || portraitFgCanvas.height !== th) {
+      portraitFgCanvas.width = tw;
+      portraitFgCanvas.height = th;
+    }
+
+    if (!drawCroppedVideoFrame(portraitFgCanvas, portraitFgCtx, false)) return false;
+
+    const { srcW, srcH, sx, sy, sw, sh, tinyW, tinyH, midW, midH } = computeBokehGeometry(tw, th);
+
+    bokehMidCtx.imageSmoothingEnabled = true;
+    bokehMidCtx.imageSmoothingQuality = 'high';
+    bokehTinyCtx.imageSmoothingEnabled = true;
+    bokehTinyCtx.imageSmoothingQuality = 'high';
+
+    bokehMidCtx.drawImage(portraitFgCanvas, 0, 0, midW, midH);
+    bokehTinyCtx.drawImage(bokehMidCanvas, 0, 0, tinyW, tinyH);
+    bokehMidCtx.drawImage(bokehTinyCanvas, 0, 0, midW, midH);
+
+    targetCtx.save();
+    targetCtx.imageSmoothingEnabled = true;
+    targetCtx.imageSmoothingQuality = 'high';
+    targetCtx.drawImage(bokehMidCanvas, 0, 0, tw, th);
+    targetCtx.restore();
+
     const scaleX = segFeatherCanvas.width / srcW;
     const scaleY = segFeatherCanvas.height / srcH;
 
@@ -1310,7 +1368,6 @@
       portraitFgCtx.translate(tw, 0);
       portraitFgCtx.scale(-1, 1);
     }
-    // Sedikit perlebar masker 1% untuk menutup bias blur latar di batas tubuh
     const expandX = tw * 0.006;
     const expandY = th * 0.006;
     portraitFgCtx.drawImage(
@@ -1326,7 +1383,6 @@
     );
     portraitFgCtx.restore();
 
-    // 4. Tempelkan subjek tajam ke atas latar belakang bokeh
     targetCtx.drawImage(portraitFgCanvas, 0, 0, tw, th);
 
     if (includeVignette) {
@@ -1361,36 +1417,31 @@
       const canvas = dom.portraitPreviewCanvas;
       const vid = dom.viewfinder;
 
+      // Hanya jalankan inferensi & update overlay tiap ~85ms (~12 FPS) agar video 60fps tetap mulus tanpa beban
       if (
         stage &&
         canvas &&
         portraitPreviewCtx &&
         vid &&
         vid.readyState >= 2 &&
-        state.segmenterReady
+        state.segmenterReady &&
+        now - state.lastSegInferTs >= 85
       ) {
-        // Inferensi AI dibatasi ~15 FPS (setiap 66ms) agar GPU/CPU tetap dingin dan ringan
-        if (now - state.lastSegInferTs >= 66) {
-          state.lastSegInferTs = now;
-          updateSegmentationMaskFromVideo(now);
-        }
+        state.lastSegInferTs = now;
+        updateSegmentationMaskFromVideo(now);
 
         if (state.hasValidPortraitMask) {
-          const maxPreviewSide = 420;
+          const maxPreviewSide = 260;
           const stageRatio = (stage.clientWidth || 3) / (stage.clientHeight || 4);
           const targetW = stageRatio >= 1 ? maxPreviewSide : Math.round(maxPreviewSide * stageRatio);
           const targetH = stageRatio < 1 ? maxPreviewSide : Math.round(maxPreviewSide / stageRatio);
 
           if (canvas.width !== targetW || canvas.height !== targetH) {
-            canvas.width = Math.max(120, targetW);
-            canvas.height = Math.max(120, targetH);
+            canvas.width = Math.max(96, targetW);
+            canvas.height = Math.max(96, targetH);
           }
 
-          const savedMirror = state.settings.mirrorSelfie;
-          if (state.facingMode === 'user') state.settings.mirrorSelfie = true;
-          renderPortraitBokehToCanvas(canvas, portraitPreviewCtx, { includeVignette: false });
-          state.settings.mirrorSelfie = savedMirror;
-
+          renderPortraitBackgroundOnlyOverlay(canvas, portraitPreviewCtx);
           canvas.classList.remove('hidden');
         } else {
           canvas.classList.add('hidden');
