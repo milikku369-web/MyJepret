@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 7 Filter Warna
+   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 7 Filter + Auto-Save Config
    ========================================================================== */
 
 (() => {
@@ -34,6 +34,11 @@
     mono: { label: 'Mono', css: 'grayscale(1) contrast(1.12) brightness(1.02)' },
     noir: { label: 'Noir', css: 'grayscale(1) contrast(1.42) brightness(0.90)' }
   };
+
+  const VALID_FLASH_MODES = ['off', 'auto', 'on'];
+  const VALID_RATIOS = ['3:4', '1:1', '9:16'];
+  const VALID_TIMERS = [0, 2, 5, 10];
+  const VALID_CAMERA_MODES = ['portrait', 'photo', 'video'];
 
   const FLASH_ICONS = {
     off: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none">
@@ -93,7 +98,6 @@
     lensStatusBadge: document.getElementById('lensStatusBadge'),
     recBufferBadge: document.getElementById('recBufferBadge'),
 
-    // Portrait Lighting Carousel Elements
     portraitLightingDock: document.getElementById('portraitLightingDock'),
     portraitLightingLabel: document.getElementById('portraitLightingLabel'),
     portraitLightingCarousel: document.getElementById('portraitLightingCarousel'),
@@ -213,8 +217,8 @@
     zoomTrayHideTimer: null,
 
     // Smart Subject + Optical Focus Depth Bokeh + Portrait Lighting
-    portraitAperture: 2.8, // f/1.4 (blur lembut kuat) .. f/8.0 (blur halus tipis)
-    portraitLighting: 'natural', // 'natural' | 'studio' | 'contour' | 'stage' | 'stage-mono' | 'highkey-mono'
+    portraitAperture: 2.8,
+    portraitLighting: 'natural',
     segmenter: null,
     segmenterLoading: false,
     segmenterReady: false,
@@ -224,7 +228,7 @@
     hasValidPersonMask: false,
     apertureTrayHideTimer: null,
 
-    // Kontrol Fokus & Pencahayaan (Tap to Focus + AE/AF Lock)
+    // Kontrol Fokus & Pencahayaan
     focusCaps: {
       focusModes: [],
       exposureModes: [],
@@ -234,15 +238,15 @@
     },
     isAeAfLocked: false,
     lastFocusNorm: { x: 0.5, y: 0.5 },
-    exposureBias: 0, // -1.0 (gelap) .. +1.0 (terang)
+    exposureBias: 0,
     focusVisible: false,
     focusHideTimer: null,
     focusFadeTimer: null,
 
     cameraMode: 'photo',
     flashMode: 'off',
-    activeFilter: 'none', // 'none' | 'vivid' | 'dramatic' | 'warm' | 'cool' | 'mono' | 'noir'
-    timerSeconds: 0, // 0 | 2 | 5 | 10
+    activeFilter: 'none',
+    timerSeconds: 0,
     isCountdownRunning: false,
     countdownTimerId: null,
     liveEnabled: false,
@@ -326,7 +330,7 @@
     return parts.join(' ').trim();
   }
 
-  function setColorFilterUI(filterId) {
+  function setColorFilterUI(filterId, { persist = true } = {}) {
     const validId = Object.prototype.hasOwnProperty.call(COLOR_FILTERS, filterId) ? filterId : 'none';
     state.activeFilter = validId;
 
@@ -342,6 +346,7 @@
     });
 
     applyExposureVisualFilter();
+    if (persist) saveCameraSettings();
   }
 
   function closeFilterPicker() {
@@ -351,17 +356,67 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0B. Pengaturan Kamera: Simpan Selfie Dipratinjau, Getaran, Suara & Grid
+  // 0B. Sistem Simpan Konfigurasi Lengkap (Live Photo, Rasio, Filter, Flash, dll.)
   // --------------------------------------------------------------------------
+  function applyAspectRatioUI(ratio, { persist = true } = {}) {
+    const validRatio = VALID_RATIOS.includes(ratio) ? ratio : '3:4';
+    const labels = { '3:4': '4:3', '1:1': '1:1', '9:16': '9:16' };
+    state.aspectRatio = validRatio;
+
+    if (dom.btnRatio) dom.btnRatio.dataset.ratio = validRatio;
+    if (dom.ratioLabel) dom.ratioLabel.textContent = labels[validRatio];
+    if (dom.viewfinderStage) dom.viewfinderStage.dataset.ratio = validRatio;
+    if (dom.cameraShell) dom.cameraShell.dataset.ratio = validRatio;
+
+    if (persist) saveCameraSettings();
+  }
+
+  function applyLiveToggleUI(enabled, { persist = true } = {}) {
+    state.liveEnabled = Boolean(enabled);
+    if (dom.btnLiveToggle) {
+      dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
+    }
+    updateLiveBadgePill();
+    if (persist) saveCameraSettings();
+  }
+
   function loadCameraSettings() {
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
+
+        // Pengaturan modal
         if (typeof parsed.mirrorSelfie === 'boolean') state.settings.mirrorSelfie = parsed.mirrorSelfie;
         if (typeof parsed.haptic === 'boolean') state.settings.haptic = parsed.haptic;
         if (typeof parsed.shutterSound === 'boolean') state.settings.shutterSound = parsed.shutterSound;
         if (typeof parsed.grid === 'boolean') state.settings.grid = parsed.grid;
+
+        // Konfigurasi utama kamera (Live Photo, Rasio, Filter, Flash, Timer, Potret, Mode)
+        if (typeof parsed.liveEnabled === 'boolean') {
+          state.liveEnabled = parsed.liveEnabled;
+        }
+        if (VALID_RATIOS.includes(parsed.aspectRatio)) {
+          state.aspectRatio = parsed.aspectRatio;
+        }
+        if (parsed.activeFilter && Object.prototype.hasOwnProperty.call(COLOR_FILTERS, parsed.activeFilter)) {
+          state.activeFilter = parsed.activeFilter;
+        }
+        if (VALID_FLASH_MODES.includes(parsed.flashMode)) {
+          state.flashMode = parsed.flashMode;
+        }
+        if (VALID_TIMERS.includes(Number(parsed.timerSeconds))) {
+          state.timerSeconds = Number(parsed.timerSeconds);
+        }
+        if (typeof parsed.portraitAperture === 'number' && !Number.isNaN(parsed.portraitAperture)) {
+          state.portraitAperture = Math.max(1.4, Math.min(8.0, Math.round(parsed.portraitAperture * 10) / 10));
+        }
+        if (PORTRAIT_LIGHTING_MODES.some((m) => m.id === parsed.portraitLighting)) {
+          state.portraitLighting = parsed.portraitLighting;
+        }
+        if (VALID_CAMERA_MODES.includes(parsed.cameraMode)) {
+          state.cameraMode = parsed.cameraMode;
+        }
       }
     } catch {}
     syncCameraSettingsUI();
@@ -369,7 +424,21 @@
 
   function saveCameraSettings() {
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+      const payload = {
+        mirrorSelfie: state.settings.mirrorSelfie,
+        haptic: state.settings.haptic,
+        shutterSound: state.settings.shutterSound,
+        grid: state.settings.grid,
+        liveEnabled: state.liveEnabled,
+        aspectRatio: state.aspectRatio,
+        activeFilter: state.activeFilter,
+        flashMode: state.flashMode,
+        timerSeconds: state.timerSeconds,
+        portraitAperture: state.portraitAperture,
+        portraitLighting: state.portraitLighting,
+        cameraMode: state.cameraMode
+      };
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
     } catch {}
     syncCameraSettingsUI();
   }
@@ -1201,7 +1270,6 @@
   // 0F. Smart Subject + Optical Focus Depth Bokeh + 6 Efek Portrait Lighting
   // --------------------------------------------------------------------------
   function getPortraitBlurFactor() {
-    // 0.0 (f/8.0 blur sangat halus) .. 1.0 (f/1.4 blur optik lembut)
     const fStop = Math.max(1.4, Math.min(8.0, state.portraitAperture));
     const t = (8.0 - fStop) / (8.0 - 1.4);
     return Math.pow(t, 1.15);
@@ -1226,7 +1294,7 @@
     }
   }
 
-  function setPortraitLightingMode(lightingId, { haptic = true } = {}) {
+  function setPortraitLightingMode(lightingId, { haptic = true, persist = true } = {}) {
     const valid = PORTRAIT_LIGHTING_MODES.some((m) => m.id === lightingId) ? lightingId : 'natural';
     if (haptic && state.portraitLighting !== valid) {
       triggerHaptic(10);
@@ -1242,6 +1310,7 @@
     updatePortraitApertureUI();
     centerActivePortraitLightingItem();
     requestAnimationFrame(centerActivePortraitLightingItem);
+    if (persist) saveCameraSettings();
   }
 
   function updatePortraitApertureUI() {
@@ -1521,7 +1590,6 @@
     targetCtx.globalCompositeOperation = 'source-over';
     targetCtx.clearRect(0, 0, tw, th);
 
-    // 1. Gambar Latar Belakang sesuai efek Portrait Lighting + Filter Warna aktif
     if (isSolidBackdrop) {
       targetCtx.fillStyle = lighting === 'highkey-mono' ? '#f7f7f8' : '#000000';
       targetCtx.fillRect(0, 0, tw, th);
@@ -1553,7 +1621,6 @@
       }
     }
 
-    // 2. Lubangi area subjek agar video native kamera terlihat tajam di atas latar belakang
     if (state.hasValidPersonMask && segFeatherCanvas.width) {
       const scaleX = segFeatherCanvas.width / srcW;
       const scaleY = segFeatherCanvas.height / srcH;
@@ -1603,7 +1670,6 @@
     const lighting = state.portraitLighting;
     const isSolidBackdrop = lighting === 'stage' || lighting === 'stage-mono' || lighting === 'highkey-mono';
 
-    // 1. Gambar Latar Belakang Full HD sesuai mode Portrait Lighting
     targetCtx.save();
     if (isSolidBackdrop) {
       targetCtx.fillStyle = lighting === 'highkey-mono' ? '#f7f7f8' : '#000000';
@@ -1624,7 +1690,6 @@
     }
     targetCtx.restore();
 
-    // 2. Terapkan tonal pencahayaan pada subjek (portraitFgCanvas)
     const subjFilter = getSubjectLightingFilter(lighting);
     if (subjFilter !== 'none') {
       if (lightingFxCanvas.width !== tw || lightingFxCanvas.height !== th) {
@@ -1647,7 +1712,6 @@
       }
     }
 
-    // 3. Potong masker tajam subjek pada portraitFgCanvas
     if (state.hasValidPersonMask && segFeatherCanvas.width) {
       const scaleX = segFeatherCanvas.width / srcW;
       const scaleY = segFeatherCanvas.height / srcH;
@@ -1827,28 +1891,29 @@
     }
   }
 
-  function switchCameraMode(mode, { animateBlur = true } = {}) {
+  function switchCameraMode(mode, { animateBlur = true, persist = true } = {}) {
     if (state.isRecordingVideo || state.isCapturing) return;
     if (state.isCountdownRunning) cancelCountdownTimer();
+    const validMode = VALID_CAMERA_MODES.includes(mode) ? mode : 'photo';
     const prevMode = state.cameraMode;
-    if (animateBlur && prevMode !== mode) {
+    if (animateBlur && prevMode !== validMode) {
       triggerModeBlurTransition();
     }
-    state.cameraMode = mode;
+    state.cameraMode = validMode;
 
     const indexMap = { portrait: 0, photo: 1, video: 2 };
-    const idx = indexMap[mode] ?? 1;
+    const idx = indexMap[validMode] ?? 1;
 
     dom.modeTrack.dataset.activeIndex = String(idx);
     dom.modeItems.forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.mode === mode);
+      btn.classList.toggle('active', btn.dataset.mode === validMode);
     });
     centerActiveModeItem();
     requestAnimationFrame(centerActiveModeItem);
 
-    if (dom.cameraShell) dom.cameraShell.dataset.cameraMode = mode;
-    dom.viewfinderStage.dataset.cameraMode = mode;
-    dom.btnShutter.dataset.mode = mode;
+    if (dom.cameraShell) dom.cameraShell.dataset.cameraMode = validMode;
+    dom.viewfinderStage.dataset.cameraMode = validMode;
+    dom.btnShutter.dataset.mode = validMode;
     closeTimerPicker();
     closeFilterPicker();
 
@@ -1857,7 +1922,7 @@
       dom.videoTimerPill.classList.remove('recording');
     }
 
-    if (mode === 'portrait') {
+    if (validMode === 'portrait') {
       dom.portraitDepthOverlay.classList.remove('hidden');
       if (dom.portraitLightingDock) dom.portraitLightingDock.classList.remove('hidden');
       if (dom.btnPortraitAperture) dom.btnPortraitAperture.classList.remove('hidden');
@@ -1868,7 +1933,7 @@
       centerActivePortraitLightingItem();
       requestAnimationFrame(centerActivePortraitLightingItem);
       startPortraitPreviewLoop();
-    } else if (mode === 'video') {
+    } else if (validMode === 'video') {
       stopPortraitPreviewLoop();
       dom.portraitDepthOverlay.classList.add('hidden');
       if (dom.portraitLightingDock) dom.portraitLightingDock.classList.add('hidden');
@@ -1890,6 +1955,7 @@
     }
     applyExposureVisualFilter();
     updateLiveBadgePill();
+    if (persist) saveCameraSettings();
   }
 
   // --------------------------------------------------------------------------
@@ -2052,33 +2118,37 @@
     return currentId === targetDeviceId;
   }
 
-  function setFlashModeUI(newMode) {
-    state.flashMode = newMode;
-    dom.btnFlash.dataset.mode = newMode;
-    dom.btnFlash.innerHTML = FLASH_ICONS[newMode] || FLASH_ICONS.off;
+  function setFlashModeUI(newMode, { persist = true } = {}) {
+    const validMode = VALID_FLASH_MODES.includes(newMode) ? newMode : 'off';
+    state.flashMode = validMode;
+    dom.btnFlash.dataset.mode = validMode;
+    dom.btnFlash.innerHTML = FLASH_ICONS[validMode] || FLASH_ICONS.off;
     dom.flashOptBtns.forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.flashVal === newMode);
+      btn.classList.toggle('active', btn.dataset.flashVal === validMode);
     });
     updateFlashButtonAvailability();
+    if (persist) saveCameraSettings();
   }
 
-  function setTimerSecondsUI(seconds) {
-    const val = Number(seconds) || 0;
+  function setTimerSecondsUI(seconds, { persist = true } = {}) {
+    const rawVal = Number(seconds) || 0;
+    const val = VALID_TIMERS.includes(rawVal) ? rawVal : 0;
     state.timerSeconds = val;
-    if (!dom.btnTimer) return;
-
-    dom.btnTimer.dataset.timer = String(val);
-    if (val > 0) {
-      dom.btnTimer.classList.add('active');
-      dom.btnTimer.innerHTML = `<span class="circle-btn-text">${val}d</span>`;
-    } else {
-      dom.btnTimer.classList.remove('active');
-      dom.btnTimer.innerHTML = TIMER_ICON_OFF;
+    if (dom.btnTimer) {
+      dom.btnTimer.dataset.timer = String(val);
+      if (val > 0) {
+        dom.btnTimer.classList.add('active');
+        dom.btnTimer.innerHTML = `<span class="circle-btn-text">${val}d</span>`;
+      } else {
+        dom.btnTimer.classList.remove('active');
+        dom.btnTimer.innerHTML = TIMER_ICON_OFF;
+      }
     }
 
     dom.timerOptBtns.forEach((btn) => {
       btn.classList.toggle('active', Number(btn.dataset.timerVal) === val);
     });
+    if (persist) saveCameraSettings();
   }
 
   function closeTimerPicker() {
@@ -3215,7 +3285,6 @@
       }
     });
 
-    // Klik & Geser Carousel Portrait Lighting (6 Efek ala iPhone)
     dom.plItems.forEach((item) => {
       item.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -3269,6 +3338,7 @@
         if (!Number.isNaN(val)) {
           state.portraitAperture = Math.max(1.4, Math.min(8.0, Math.round(val * 10) / 10));
           updatePortraitApertureUI();
+          saveCameraSettings();
           revealApertureSliderTemporarily();
         }
       });
@@ -3481,7 +3551,6 @@
       });
     });
 
-    // Klik Tombol Filter (di samping kanan Flash) & Pilihan 7 Filter Warna
     if (dom.btnFilter && dom.filterPickerTray) {
       dom.btnFilter.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -3529,21 +3598,13 @@
 
     dom.btnLiveToggle.addEventListener('click', () => {
       triggerHaptic(10);
-      state.liveEnabled = !state.liveEnabled;
-      dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
-      updateLiveBadgePill();
+      applyLiveToggleUI(!state.liveEnabled);
     });
 
     dom.btnRatio.addEventListener('click', () => {
       triggerHaptic(10);
-      const ratios = ['3:4', '1:1', '9:16'];
-      const labels = { '3:4': '4:3', '1:1': '1:1', '9:16': '9:16' };
-      const next = ratios[(ratios.indexOf(state.aspectRatio) + 1) % ratios.length];
-      state.aspectRatio = next;
-      dom.btnRatio.dataset.ratio = next;
-      dom.ratioLabel.textContent = labels[next];
-      dom.viewfinderStage.dataset.ratio = next;
-      if (dom.cameraShell) dom.cameraShell.dataset.ratio = next;
+      const next = VALID_RATIOS[(VALID_RATIOS.indexOf(state.aspectRatio) + 1) % VALID_RATIOS.length];
+      applyAspectRatioUI(next);
     });
 
     dom.btnSettings.addEventListener('click', (e) => {
@@ -3758,12 +3819,16 @@
     loadSavedLensProfile();
     loadCameraSettings();
     await loadAllMediaFromLocalGallery();
-    setFlashModeUI('off');
-    setColorFilterUI('none');
-    setTimerSecondsUI(0);
-    setPortraitLightingMode('natural', { haptic: false });
-    dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
-    switchCameraMode('photo', { animateBlur: false });
+
+    // Terapkan seluruh konfigurasi yang dipulihkan dari localStorage ke UI & state
+    setFlashModeUI(state.flashMode, { persist: false });
+    setColorFilterUI(state.activeFilter, { persist: false });
+    setTimerSecondsUI(state.timerSeconds, { persist: false });
+    applyAspectRatioUI(state.aspectRatio, { persist: false });
+    applyLiveToggleUI(state.liveEnabled, { persist: false });
+    setPortraitLightingMode(state.portraitLighting, { haptic: false, persist: false });
+    switchCameraMode(state.cameraMode, { animateBlur: false, persist: false });
+
     bindEvents();
     startCamera({ targetZoom: 1.0 });
   });
