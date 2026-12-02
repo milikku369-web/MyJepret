@@ -2137,9 +2137,11 @@
   // --------------------------------------------------------------------------
   // 4. Pembukaan Kamera Full HD Seimbang & Kontrol UI Tombol Flash Bulat & Timer
   // --------------------------------------------------------------------------
-  function stopCurrentStream() {
+  function stopCurrentStream({ preserveRecordingState = false } = {}) {
     stopPortraitPreviewLoop();
-    resetFocusAndExposureState();
+    if (!preserveRecordingState) {
+      resetFocusAndExposureState();
+    }
     if (state.stream) {
       state.stream.getTracks().forEach((t) => {
         try { t.stop(); } catch {}
@@ -2286,7 +2288,7 @@
       }
     }
 
-    stopCurrentStream();
+    stopCurrentStream({ preserveRecordingState: state.isRecordingVideo });
 
     const baseConstraints = {
       width: { ideal: 1920 },
@@ -2407,6 +2409,10 @@
     updateFlashButtonAvailability();
     updateLiveBadgePill();
     applyExposureVisualFilter();
+
+    if (state.isRecordingVideo && state.flashMode === 'on' && !dom.btnFlash.disabled) {
+      setTorch(true);
+    }
 
     if (state.cameraMode === 'portrait') {
       startPortraitPreviewLoop();
@@ -2772,7 +2778,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Perekaman VIDEO Ringan (Hardware Zero-Copy 9:16 + Smart Frame Sync + Filter)
+  // 6. Perekaman VIDEO Ringan (Sinkron Lensa 0.6x <-> 1x + Smart Frame Sync + Filter)
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -2781,7 +2787,14 @@
   }
 
   function buildLightweight9x16VideoTrack() {
+    const canSwitchPhysicalRearLens =
+      !isFrontCameraActive() &&
+      hasUltrawideSupport() &&
+      Boolean(state.ultrawideDeviceId) &&
+      Boolean(state.mainRearDeviceId);
+
     if (
+      !canSwitchPhysicalRearLens &&
       typeof window.MediaStreamTrackProcessor === 'function' &&
       typeof window.MediaStreamTrackGenerator === 'function' &&
       !isFrontCameraActive() &&
@@ -2848,27 +2861,39 @@
     let active = true;
 
     const vid = dom.viewfinder;
-    if (typeof vid.requestVideoFrameCallback === 'function') {
-      const onNewSensorFrame = () => {
-        if (!active) return;
-        drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
-        state.videoRenderHandle = vid.requestVideoFrameCallback(onNewSensorFrame);
-      };
-      state.videoRenderHandle = vid.requestVideoFrameCallback(onNewSensorFrame);
-    } else {
-      state.videoRenderHandle = setInterval(() => {
-        if (active) drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
-      }, 33);
-    }
+    const renderLatestVideoFrame = () => {
+      if (!drawCroppedVideoFrame(recCanvas, videoRecordCtx, false)) {
+        const transCanvas = dom.lensTransitionCanvas;
+        if (transCanvas && transCanvas.classList.contains('active') && transCanvas.width > 0 && transCanvas.height > 0) {
+          const srcW = transCanvas.width;
+          const srcH = transCanvas.height;
+          const tw = recCanvas.width;
+          const th = recCanvas.height;
+          const targetAspect = tw / th;
+          const sourceAspect = srcW / srcH;
+
+          let sx = 0, sy = 0, sw = srcW, sh = srcH;
+          if (sourceAspect > targetAspect) {
+            sw = Math.round(srcH * targetAspect);
+            sx = Math.round((srcW - sw) / 2);
+          } else {
+            sh = Math.round(srcW / targetAspect);
+            sy = Math.round((srcH - sh) / 2);
+          }
+          videoRecordCtx.drawImage(transCanvas, sx, sy, sw, sh, 0, 0, tw, th);
+        }
+      }
+    };
+
+    state.videoRenderHandle = setInterval(() => {
+      if (active) renderLatestVideoFrame();
+    }, 33);
 
     return {
       track: canvasTrack,
       cleanup: () => {
         active = false;
         if (state.videoRenderHandle !== null) {
-          if (typeof vid.cancelVideoFrameCallback === 'function') {
-            try { vid.cancelVideoFrameCallback(state.videoRenderHandle); } catch {}
-          }
           clearInterval(state.videoRenderHandle);
           state.videoRenderHandle = null;
         }
