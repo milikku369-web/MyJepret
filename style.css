@@ -79,6 +79,7 @@ body {
   background: var(--bg-black);
 }
 
+.ios-top-left,
 .ios-top-right {
   display: flex;
   align-items: center;
@@ -242,7 +243,7 @@ body {
 }
 
 #viewfinder.mode-blur-active {
-  filter: blur(14px) brightness(0.86);
+  filter: blur(14px) brightness(0.86) !important;
 }
 
 /* Kanvas Pratinjau AI Portrait Bokeh Real-Time */
@@ -710,6 +711,105 @@ body {
 .flash-opt-btn.active {
   background: var(--ios-yellow);
   color: #000000;
+}
+
+/* Tray Pilihan 7 Filter Warna */
+.filter-picker-tray {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  right: 12px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 18px;
+  background: rgba(22, 22, 24, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.filter-picker-tray::-webkit-scrollbar {
+  display: none;
+}
+
+.filter-opt-btn {
+  flex: 1 0 auto;
+  min-width: 50px;
+  padding: 5px 6px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.filter-opt-btn:active {
+  transform: scale(0.93);
+}
+
+.filter-opt-btn.active {
+  background: rgba(255, 214, 10, 0.16);
+  border-color: var(--ios-yellow);
+  color: var(--ios-yellow);
+}
+
+.filter-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.32);
+  display: block;
+}
+
+.filter-opt-btn.active .filter-swatch {
+  border-color: var(--ios-yellow);
+}
+
+.filter-swatch[data-swatch="none"] {
+  background: linear-gradient(135deg, #3a3a3c 0%, #8e8e93 100%);
+}
+
+.filter-swatch[data-swatch="vivid"] {
+  background: linear-gradient(135deg, #ff3b30 0%, #ffcc00 50%, #34c759 100%);
+}
+
+.filter-swatch[data-swatch="dramatic"] {
+  background: linear-gradient(135deg, #1c1c1e 0%, #5e6a75 55%, #b59e7a 100%);
+}
+
+.filter-swatch[data-swatch="warm"] {
+  background: linear-gradient(135deg, #ff9500 0%, #ffd60a 100%);
+}
+
+.filter-swatch[data-swatch="cool"] {
+  background: linear-gradient(135deg, #007aff 0%, #5ac8fa 100%);
+}
+
+.filter-swatch[data-swatch="mono"] {
+  background: linear-gradient(135deg, #2c2c2e 0%, #d1d1d6 100%);
+}
+
+.filter-swatch[data-swatch="noir"] {
+  background: linear-gradient(135deg, #000000 0%, #636366 100%);
+}
+
+.filter-opt-name {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 /* Pill Pilihan Timer Hitung Mundur (Off • 2d • 5d • 10d) */
