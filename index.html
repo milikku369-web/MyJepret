@@ -16,12 +16,22 @@
   <div id="cameraShell" class="ios-camera-shell" data-ratio="3:4" data-camera-mode="photo" data-recording="false">
     <!-- Top Bar Bulat Minimalis (Timer Muncul Hanya Saat Merekam • Kanan: Bukaan • Timer • Rasio • Live • Pengaturan) -->
     <header class="ios-top-bar">
-      <button id="btnFlash" class="ios-circle-btn" type="button" data-mode="off" aria-label="Mode Flash">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
-          <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
-          <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-        </svg>
-      </button>
+      <div class="ios-top-left">
+        <button id="btnFlash" class="ios-circle-btn" type="button" data-mode="off" aria-label="Mode Flash">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+            <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
+            <line x1="4" y1="4" x2="20" y2="20" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+        </button>
+
+        <button id="btnFilter" class="ios-circle-btn" type="button" data-filter="none" aria-label="Filter Warna">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="8.5" r="4.5"/>
+            <circle cx="8.8" cy="14.5" r="4.5"/>
+            <circle cx="15.2" cy="14.5" r="4.5"/>
+          </svg>
+        </button>
+      </div>
 
       <div id="videoTimerPill" class="ios-timer-pill hidden" aria-live="polite">
         <span class="rec-dot"></span>
@@ -57,7 +67,7 @@
         <button id="btnSettings" class="ios-circle-btn" type="button" aria-label="Pengaturan Kamera">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l-.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
         </button>
       </div>
@@ -209,6 +219,38 @@
             <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
               <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="currentColor"/>
             </svg>
+          </button>
+        </div>
+
+        <!-- Tray Pilihan 7 Filter Warna -->
+        <div id="filterPickerTray" class="filter-picker-tray hidden" role="radiogroup" aria-label="Pilihan Filter">
+          <button type="button" class="filter-opt-btn active" data-filter-val="none" aria-label="Filter Asli">
+            <span class="filter-swatch" data-swatch="none"></span>
+            <span class="filter-opt-name">Asli</span>
+          </button>
+          <button type="button" class="filter-opt-btn" data-filter-val="vivid" aria-label="Filter Vivid">
+            <span class="filter-swatch" data-swatch="vivid"></span>
+            <span class="filter-opt-name">Vivid</span>
+          </button>
+          <button type="button" class="filter-opt-btn" data-filter-val="dramatic" aria-label="Filter Dramatis">
+            <span class="filter-swatch" data-swatch="dramatic"></span>
+            <span class="filter-opt-name">Dramatis</span>
+          </button>
+          <button type="button" class="filter-opt-btn" data-filter-val="warm" aria-label="Filter Hangat">
+            <span class="filter-swatch" data-swatch="warm"></span>
+            <span class="filter-opt-name">Hangat</span>
+          </button>
+          <button type="button" class="filter-opt-btn" data-filter-val="cool" aria-label="Filter Sejuk">
+            <span class="filter-swatch" data-swatch="cool"></span>
+            <span class="filter-opt-name">Sejuk</span>
+          </button>
+          <button type="button" class="filter-opt-btn" data-filter-val="mono" aria-label="Filter Mono">
+            <span class="filter-swatch" data-swatch="mono"></span>
+            <span class="filter-opt-name">Mono</span>
+          </button>
+          <button type="button" class="filter-opt-btn" data-filter-val="noir" aria-label="Filter Noir">
+            <span class="filter-swatch" data-swatch="noir"></span>
+            <span class="filter-opt-name">Noir</span>
           </button>
         </div>
 
