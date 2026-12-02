@@ -2061,8 +2061,38 @@
   }
 
   // --------------------------------------------------------------------------
-  // 3. Animasi Jembatan Perpindahan Lensa Fisik (0.6x <-> 1x)
+  // 3. Animasi Jembatan Perpindahan Lensa Fisik (0.6x <-> 1x) + Smooth Counter
   // --------------------------------------------------------------------------
+  let lensDigitAnimRaf = null;
+
+  function stopLensDigitAnimation() {
+    if (lensDigitAnimRaf !== null) {
+      cancelAnimationFrame(lensDigitAnimRaf);
+      lensDigitAnimRaf = null;
+    }
+  }
+
+  function animateZoomCounterOnly(fromZoom, toZoom, durationMs = 260) {
+    stopLensDigitAnimation();
+    const startTime = performance.now();
+
+    const tick = (now) => {
+      const progress = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const val = fromZoom + (toZoom - fromZoom) * eased;
+      updateZoomUI(val);
+
+      if (progress < 1) {
+        lensDigitAnimRaf = requestAnimationFrame(tick);
+      } else {
+        lensDigitAnimRaf = null;
+        updateZoomUI(toZoom);
+      }
+    };
+
+    lensDigitAnimRaf = requestAnimationFrame(tick);
+  }
+
   function beginLensMorphOverlay(direction) {
     const vid = dom.viewfinder;
     const canvas = dom.lensTransitionCanvas;
@@ -2076,20 +2106,31 @@
     transCtx.drawImage(vid, 0, 0, canvas.width, canvas.height);
     transCtx.restore();
 
-    canvas.classList.remove('morph-zoom-in', 'morph-zoom-out', 'active');
-    void canvas.offsetWidth;
+    canvas.style.transition = 'none';
+    canvas.style.opacity = '1';
+    canvas.style.transform = 'scale(1)';
+    canvas.classList.remove('morph-zoom-in', 'morph-zoom-out');
     canvas.classList.add('active');
-    if (direction === 'in') canvas.classList.add('morph-zoom-in');
-    else canvas.classList.add('morph-zoom-out');
+    void canvas.offsetWidth;
+
+    canvas.style.transition = 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease';
+    if (direction === 'in') {
+      canvas.style.transform = 'scale(1.55)';
+    } else {
+      canvas.style.transform = 'scale(0.68)';
+    }
   }
 
   function finishLensMorphOverlay() {
     const canvas = dom.lensTransitionCanvas;
     requestAnimationFrame(() => {
-      canvas.classList.remove('active');
+      canvas.style.opacity = '0';
       setTimeout(() => {
-        canvas.classList.remove('morph-zoom-in', 'morph-zoom-out');
-      }, 280);
+        canvas.classList.remove('active', 'morph-zoom-in', 'morph-zoom-out');
+        canvas.style.transition = '';
+        canvas.style.transform = '';
+        canvas.style.opacity = '';
+      }, 250);
     });
   }
 
@@ -2439,9 +2480,14 @@
           state.zoomAnimRaf = null;
         }
         state.isSwitchingLens = true;
+        const startZoomVal = state.currentZoom;
+
         try {
           beginLensMorphOverlay(needsUltrawide ? 'out' : 'in');
+          animateZoomCounterOnly(startZoomVal, clampedZoom, 280);
           await startCamera({ deviceId: targetSensorId, targetZoom: clampedZoom });
+          stopLensDigitAnimation();
+          updateZoomUI(clampedZoom);
           finishLensMorphOverlay();
         } finally {
           state.isSwitchingLens = false;
