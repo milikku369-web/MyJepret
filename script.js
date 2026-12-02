@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting
+   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 7 Filter Warna
    ========================================================================== */
 
 (() => {
@@ -24,6 +24,16 @@
     { id: 'stage-mono', label: 'PANGGUNG MONO' },
     { id: 'highkey-mono', label: 'CAHAYA HIGH-KEY MONO' }
   ];
+
+  const COLOR_FILTERS = {
+    none: { label: 'Asli', css: '' },
+    vivid: { label: 'Vivid', css: 'saturate(1.38) contrast(1.08) brightness(1.03)' },
+    dramatic: { label: 'Dramatis', css: 'contrast(1.32) saturate(0.84) brightness(0.95)' },
+    warm: { label: 'Hangat', css: 'sepia(0.24) saturate(1.22) brightness(1.04) contrast(1.03)' },
+    cool: { label: 'Sejuk', css: 'hue-rotate(12deg) saturate(1.12) brightness(1.02) contrast(1.05)' },
+    mono: { label: 'Mono', css: 'grayscale(1) contrast(1.12) brightness(1.02)' },
+    noir: { label: 'Noir', css: 'grayscale(1) contrast(1.42) brightness(0.90)' }
+  };
 
   const FLASH_ICONS = {
     off: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none">
@@ -52,6 +62,9 @@
     btnFlash: document.getElementById('btnFlash'),
     flashPickerTray: document.getElementById('flashPickerTray'),
     flashOptBtns: Array.from(document.querySelectorAll('.flash-opt-btn')),
+    btnFilter: document.getElementById('btnFilter'),
+    filterPickerTray: document.getElementById('filterPickerTray'),
+    filterOptBtns: Array.from(document.querySelectorAll('.filter-opt-btn')),
     videoTimerPill: document.getElementById('videoTimerPill'),
     videoTimerText: document.getElementById('videoTimerText'),
     btnPortraitAperture: document.getElementById('btnPortraitAperture'),
@@ -228,6 +241,7 @@
 
     cameraMode: 'photo',
     flashMode: 'off',
+    activeFilter: 'none', // 'none' | 'vivid' | 'dramatic' | 'warm' | 'cool' | 'mono' | 'noir'
     timerSeconds: 0, // 0 | 2 | 5 | 10
     isCountdownRunning: false,
     countdownTimerId: null,
@@ -287,7 +301,57 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0A. Pengaturan Kamera: Simpan Selfie Dipratinjau, Getaran, Suara & Grid
+  // 0A. Filter Warna (7 Pilihan) & Komposisi Filter Visual
+  // --------------------------------------------------------------------------
+  function getActiveColorFilterCss() {
+    const entry = COLOR_FILTERS[state.activeFilter];
+    return entry && entry.css ? entry.css : '';
+  }
+
+  function getActiveColorFilterLabel() {
+    const entry = COLOR_FILTERS[state.activeFilter];
+    return entry ? entry.label : 'Asli';
+  }
+
+  function buildCombinedVideoCssFilter(extraCss = '') {
+    const parts = [];
+    if (!state.focusCaps.exposureRange && Math.abs(state.exposureBias) >= 0.02) {
+      const brightness = (1 + state.exposureBias * 0.45).toFixed(3);
+      const contrast = (1 + Math.abs(state.exposureBias) * 0.05).toFixed(3);
+      parts.push(`brightness(${brightness}) contrast(${contrast})`);
+    }
+    const colorCss = getActiveColorFilterCss();
+    if (colorCss) parts.push(colorCss);
+    if (extraCss && extraCss !== 'none') parts.push(extraCss);
+    return parts.join(' ').trim();
+  }
+
+  function setColorFilterUI(filterId) {
+    const validId = Object.prototype.hasOwnProperty.call(COLOR_FILTERS, filterId) ? filterId : 'none';
+    state.activeFilter = validId;
+
+    if (dom.btnFilter) {
+      dom.btnFilter.dataset.filter = validId;
+      dom.btnFilter.classList.toggle('active', validId !== 'none');
+    }
+
+    dom.filterOptBtns.forEach((btn) => {
+      const isSelected = btn.dataset.filterVal === validId;
+      btn.classList.toggle('active', isSelected);
+      btn.setAttribute('aria-checked', String(isSelected));
+    });
+
+    applyExposureVisualFilter();
+  }
+
+  function closeFilterPicker() {
+    if (dom.filterPickerTray) {
+      dom.filterPickerTray.classList.add('hidden');
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 0B. Pengaturan Kamera: Simpan Selfie Dipratinjau, Getaran, Suara & Grid
   // --------------------------------------------------------------------------
   function loadCameraSettings() {
     try {
@@ -396,7 +460,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0B. Penyimpanan Galeri Lokal Berlapis (localStorage + IndexedDB)
+  // 0C. Penyimpanan Galeri Lokal Berlapis (localStorage + IndexedDB)
   // --------------------------------------------------------------------------
   function dataUrlToBlob(dataUrl, fallbackMime = 'image/jpeg') {
     const parts = dataUrl.split(',');
@@ -713,7 +777,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0C. Profil Lensa & Deteksi Otomatis Lensa Ultrawide Lintas-Perangkat
+  // 0D. Profil Lensa & Deteksi Otomatis Lensa Ultrawide Lintas-Perangkat
   // --------------------------------------------------------------------------
   function loadSavedLensProfile() {
     try {
@@ -890,7 +954,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0D. Tap-to-Focus Aktif, Penggeser Cahaya Matahari & Kunci AE/AF (Gembok)
+  // 0E. Tap-to-Focus Aktif, Penggeser Cahaya Matahari & Kunci AE/AF (Gembok)
   // --------------------------------------------------------------------------
   function clearFocusTimers() {
     if (state.focusHideTimer) {
@@ -932,19 +996,14 @@
 
   function applyExposureVisualFilter() {
     if (!dom.viewfinder) return;
-    if (Math.abs(state.exposureBias) < 0.02) {
-      dom.viewfinder.style.filter = '';
-      return;
-    }
-    const brightness = (1 + state.exposureBias * 0.45).toFixed(3);
-    const contrast = (1 + Math.abs(state.exposureBias) * 0.05).toFixed(3);
-    dom.viewfinder.style.filter = `brightness(${brightness}) contrast(${contrast})`;
+    const extra = state.cameraMode === 'portrait' ? getSubjectLightingFilter(state.portraitLighting) : '';
+    dom.viewfinder.style.filter = buildCombinedVideoCssFilter(extra);
   }
 
   async function resetHardwareExposureToAuto() {
     state.exposureBias = 0;
     updateSunIndicatorPosition();
-    if (dom.viewfinder) dom.viewfinder.style.filter = '';
+    applyExposureVisualFilter();
 
     if (!state.videoTrack) return;
     const resetConstraint = {};
@@ -976,7 +1035,7 @@
         await state.videoTrack.applyConstraints({
           advanced: [{ exposureCompensation: targetEv }]
         });
-        dom.viewfinder.style.filter = '';
+        applyExposureVisualFilter();
         return;
       } catch {}
     }
@@ -1134,12 +1193,12 @@
     state.lastFocusNorm = { x: 0.5, y: 0.5 };
     updateSunIndicatorPosition();
     updateLockVisualState();
-    if (dom.viewfinder) dom.viewfinder.style.filter = '';
+    applyExposureVisualFilter();
     if (dom.focusRing) dom.focusRing.classList.remove('show', 'dimmed', 'locked', 'lock-pulse');
   }
 
   // --------------------------------------------------------------------------
-  // 0E. Smart Subject + Optical Focus Depth Bokeh + 6 Efek Portrait Lighting
+  // 0F. Smart Subject + Optical Focus Depth Bokeh + 6 Efek Portrait Lighting
   // --------------------------------------------------------------------------
   function getPortraitBlurFactor() {
     // 0.0 (f/8.0 blur sangat halus) .. 1.0 (f/1.4 blur optik lembut)
@@ -1442,7 +1501,7 @@
     ctx.restore();
   }
 
-  // Pratinjau Real-Time Tajam Native untuk Semua 6 Efek Portrait Lighting
+  // Pratinjau Real-Time Tajam Native untuk Semua 6 Efek Portrait Lighting + Filter Warna
   function renderPortraitPreviewOverlay(targetCanvas, targetCtx) {
     const tw = targetCanvas.width;
     const th = targetCanvas.height;
@@ -1456,24 +1515,23 @@
     const isSolidBackdrop = lighting === 'stage' || lighting === 'stage-mono' || lighting === 'highkey-mono';
 
     const lightingFilter = getSubjectLightingFilter(lighting);
-    const expBrightness = (!state.focusCaps.exposureRange && Math.abs(state.exposureBias) >= 0.02)
-      ? `brightness(${(1 + state.exposureBias * 0.45).toFixed(3)}) `
-      : '';
-    dom.viewfinder.style.filter = (expBrightness + (lightingFilter !== 'none' ? lightingFilter : '')).trim();
+    dom.viewfinder.style.filter = buildCombinedVideoCssFilter(lightingFilter);
 
     targetCtx.save();
     targetCtx.globalCompositeOperation = 'source-over';
     targetCtx.clearRect(0, 0, tw, th);
 
-    // 1. Gambar Latar Belakang sesuai efek Portrait Lighting
+    // 1. Gambar Latar Belakang sesuai efek Portrait Lighting + Filter Warna aktif
     if (isSolidBackdrop) {
       targetCtx.fillStyle = lighting === 'highkey-mono' ? '#f7f7f8' : '#000000';
       targetCtx.fillRect(0, 0, tw, th);
     } else {
+      const colorCss = getActiveColorFilterCss();
+      const midBlur = `blur(${Math.max(2, Math.round(blurPx * (midW / tw)))}px)`;
       bokehMidCtx.save();
       bokehMidCtx.imageSmoothingEnabled = true;
       bokehMidCtx.imageSmoothingQuality = 'high';
-      bokehMidCtx.filter = `blur(${Math.max(2, Math.round(blurPx * (midW / tw)))}px)`;
+      bokehMidCtx.filter = colorCss ? `${colorCss} ${midBlur}` : midBlur;
       if (isMirrored) {
         bokehMidCtx.translate(midW, 0);
         bokehMidCtx.scale(-1, 1);
@@ -1520,7 +1578,6 @@
       );
       targetCtx.restore();
     } else {
-      // Tetap buka zona sorotan optik di titik fokus saat memotret benda/non-wajah agar tidak blank
       punchOpticalFocusZone(targetCtx, tw, th, isMirrored, isSolidBackdrop);
     }
 
@@ -1793,6 +1850,7 @@
     dom.viewfinderStage.dataset.cameraMode = mode;
     dom.btnShutter.dataset.mode = mode;
     closeTimerPicker();
+    closeFilterPicker();
 
     if (!state.isRecordingVideo) {
       dom.videoTimerPill.classList.add('hidden');
@@ -1830,6 +1888,7 @@
       dom.btnRatio.classList.remove('hidden');
       dom.btnLiveToggle.classList.remove('hidden');
     }
+    applyExposureVisualFilter();
     updateLiveBadgePill();
   }
 
@@ -1900,10 +1959,9 @@
     targetCtx.save();
     targetCtx.imageSmoothingEnabled = true;
     targetCtx.imageSmoothingQuality = 'high';
-    if (!state.focusCaps.exposureRange && Math.abs(state.exposureBias) >= 0.02) {
-      const brightness = (1 + state.exposureBias * 0.45).toFixed(3);
-      const contrast = (1 + Math.abs(state.exposureBias) * 0.05).toFixed(3);
-      targetCtx.filter = `brightness(${brightness}) contrast(${contrast})`;
+    const combinedFilter = buildCombinedVideoCssFilter();
+    if (combinedFilter) {
+      targetCtx.filter = combinedFilter;
     }
     if (shouldMirrorSavedSelfie()) {
       targetCtx.translate(tw, 0);
@@ -1946,7 +2004,11 @@
 
     canvas.width = vid.videoWidth;
     canvas.height = vid.videoHeight;
+    transCtx.save();
+    const combinedFilter = buildCombinedVideoCssFilter();
+    if (combinedFilter) transCtx.filter = combinedFilter;
     transCtx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+    transCtx.restore();
 
     canvas.classList.remove('morph-zoom-in', 'morph-zoom-out', 'active');
     void canvas.offsetWidth;
@@ -2233,6 +2295,7 @@
     updateZoomUI(state.currentZoom);
     updateFlashButtonAvailability();
     updateLiveBadgePill();
+    applyExposureVisualFilter();
 
     if (state.cameraMode === 'portrait') {
       startPortraitPreviewLoop();
@@ -2396,7 +2459,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Live Photo Recorder (Sinkron Rasio/Mirror/Potret Lighting dengan Foto)
+  // 5. Live Photo Recorder (Sinkron Rasio/Mirror/Potret Lighting/Filter)
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (isFrontCameraActive()) {
@@ -2433,6 +2496,7 @@
       isFrontCameraActive() ||
       state.digitalCropZoom > 1.02 ||
       isPortrait ||
+      state.activeFilter !== 'none' ||
       (!state.focusCaps.exposureRange && Math.abs(state.exposureBias) >= 0.02);
     let targetStream = state.stream;
     let cleanupProcessed = null;
@@ -2592,7 +2656,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Perekaman VIDEO Ringan (Hardware Zero-Copy 9:16 + Smart Frame Sync)
+  // 6. Perekaman VIDEO Ringan (Hardware Zero-Copy 9:16 + Smart Frame Sync + Filter)
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -2606,6 +2670,7 @@
       typeof window.MediaStreamTrackGenerator === 'function' &&
       !isFrontCameraActive() &&
       state.digitalCropZoom <= 1.02 &&
+      state.activeFilter === 'none' &&
       (state.focusCaps.exposureRange || Math.abs(state.exposureBias) < 0.02) &&
       state.videoTrack
     ) {
@@ -2701,6 +2766,7 @@
   async function startVideoRecording() {
     if (!state.stream || state.isRecordingVideo) return;
     dom.flashPickerTray.classList.add('hidden');
+    closeFilterPicker();
     closeTimerPicker();
     triggerHaptic(18);
     playShutterAudioEffect('video-start');
@@ -2772,6 +2838,7 @@
       const thumbDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.92);
       const compactThumbUrl = createCompactThumbnailFromCanvas(dom.bufferCanvas) || thumbDataUrl;
 
+      const filterSuffix = state.activeFilter !== 'none' ? ` • Filter ${getActiveColorFilterLabel()}` : '';
       const fileName = `MyJepret_VID_${getStamp()}.${ext}`;
       const record = {
         id: `vid_${Date.now()}`,
@@ -2784,7 +2851,7 @@
         isMotion: false,
         isPureVideo: true,
         badgeText: 'VID',
-        metaText: `Video MyJepret 9:16 FHD (${ext.toUpperCase()}) • ${(blob.size / (1024 * 1024)).toFixed(2)} MB`
+        metaText: `Video MyJepret 9:16 FHD (${ext.toUpperCase()})${filterSuffix} • ${(blob.size / (1024 * 1024)).toFixed(2)} MB`
       };
 
       await saveMediaToLocalGallery(record);
@@ -2826,6 +2893,7 @@
   async function handlePhotoOrPortraitCapture() {
     if (state.isCapturing) return;
     dom.flashPickerTray.classList.add('hidden');
+    closeFilterPicker();
     closeTimerPicker();
     triggerHaptic(18);
     playShutterAudioEffect('photo');
@@ -2897,9 +2965,10 @@
       let isMotion = false;
       let badgeText = isPortrait ? 'PT' : 'JPG';
       const lightingTitle = getPortraitLightingLabel();
+      const filterSuffix = state.activeFilter !== 'none' ? ` • ${getActiveColorFilterLabel()}` : '';
       let metaText = isPortrait
-        ? `Potret • ${lightingTitle} (ƒ${state.portraitAperture.toFixed(1)} • ${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`
-        : `Foto (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
+        ? `Potret • ${lightingTitle}${filterSuffix} (ƒ${state.portraitAperture.toFixed(1)} • ${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`
+        : `Foto${filterSuffix} (${state.currentZoom.toFixed(1)}x) • ${size.width}×${size.height}`;
 
       await saveMediaToLocalGallery({
         id: recordId,
@@ -2927,7 +2996,7 @@
           mp4Blob = clipResult.blob;
           isMotion = true;
           badgeText = 'LIVE';
-          metaText = `Live Photo HD (.JPG) • ${durationSec}s • ${size.width}×${size.height} • ${(finalBlob.size / 1024).toFixed(1)} KB`;
+          metaText = `Live Photo HD (.JPG)${filterSuffix} • ${durationSec}s • ${size.width}×${size.height} • ${(finalBlob.size / 1024).toFixed(1)} KB`;
 
           await saveMediaToLocalGallery({
             id: recordId,
@@ -3267,6 +3336,7 @@
           !e.target.closest('button') &&
           !e.target.closest('#zoomSliderTray') &&
           !e.target.closest('#flashPickerTray') &&
+          !e.target.closest('#filterPickerTray') &&
           !e.target.closest('#timerPickerTray') &&
           !e.target.closest('#portraitLightingDock')
         ) {
@@ -3394,6 +3464,7 @@
       e.stopPropagation();
       if (dom.btnFlash.disabled) return;
       triggerHaptic(10);
+      closeFilterPicker();
       closeTimerPicker();
       dom.flashPickerTray.classList.toggle('hidden');
     });
@@ -3410,12 +3481,36 @@
       });
     });
 
+    // Klik Tombol Filter (di samping kanan Flash) & Pilihan 7 Filter Warna
+    if (dom.btnFilter && dom.filterPickerTray) {
+      dom.btnFilter.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerHaptic(10);
+        dom.flashPickerTray.classList.add('hidden');
+        closeTimerPicker();
+        dom.filterPickerTray.classList.toggle('hidden');
+      });
+
+      dom.filterOptBtns.forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          triggerHaptic(10);
+          const chosenFilter = btn.dataset.filterVal;
+          if (chosenFilter) {
+            setColorFilterUI(chosenFilter);
+          }
+          closeFilterPicker();
+        });
+      });
+    }
+
     if (dom.btnTimer && dom.timerPickerTray) {
       dom.btnTimer.addEventListener('click', (e) => {
         e.stopPropagation();
         if (state.cameraMode === 'video') return;
         triggerHaptic(10);
         dom.flashPickerTray.classList.add('hidden');
+        closeFilterPicker();
         dom.timerPickerTray.classList.toggle('hidden');
       });
 
@@ -3456,6 +3551,7 @@
       if (state.isRecordingVideo) return;
       triggerHaptic(10);
       dom.flashPickerTray.classList.add('hidden');
+      closeFilterPicker();
       closeTimerPicker();
       dom.settingsModal.classList.remove('hidden');
     });
@@ -3510,6 +3606,7 @@
       if (state.isCountdownRunning) cancelCountdownTimer();
       triggerHaptic(12);
       dom.flashPickerTray.classList.add('hidden');
+      closeFilterPicker();
       closeTimerPicker();
       state.facingMode = isFrontCameraActive() ? 'environment' : 'user';
       await startCamera({
@@ -3521,6 +3618,10 @@
     dom.viewfinderStage.addEventListener('click', (e) => {
       if (!dom.flashPickerTray.classList.contains('hidden') && !e.target.closest('#flashPickerTray')) {
         dom.flashPickerTray.classList.add('hidden');
+        return;
+      }
+      if (dom.filterPickerTray && !dom.filterPickerTray.classList.contains('hidden') && !e.target.closest('#filterPickerTray')) {
+        closeFilterPicker();
         return;
       }
       if (dom.timerPickerTray && !dom.timerPickerTray.classList.contains('hidden') && !e.target.closest('#timerPickerTray')) {
@@ -3535,6 +3636,7 @@
         e.target.closest('button') ||
         e.target.closest('#zoomSliderTray') ||
         e.target.closest('#flashPickerTray') ||
+        e.target.closest('#filterPickerTray') ||
         e.target.closest('#timerPickerTray') ||
         e.target.closest('#portraitLightingDock')
       ) {
@@ -3545,6 +3647,7 @@
 
     dom.btnShutter.addEventListener('click', () => {
       dom.flashPickerTray.classList.add('hidden');
+      closeFilterPicker();
       closeTimerPicker();
 
       if (state.cameraMode === 'video') {
@@ -3656,6 +3759,7 @@
     loadCameraSettings();
     await loadAllMediaFromLocalGallery();
     setFlashModeUI('off');
+    setColorFilterUI('none');
     setTimerSecondsUI(0);
     setPortraitLightingMode('natural', { haptic: false });
     dom.btnLiveToggle.classList.toggle('active', state.liveEnabled);
