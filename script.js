@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 8 Reaksi Gestur (Laser Lebar iOS) + 7 Filter + Auto-Save Config
+   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 8 Reaksi Gestur (Laser Lebar iOS) + 7 Filter + Galeri iOS Photos
    ========================================================================== */
 
 (() => {
@@ -156,27 +156,41 @@
     toggleShutterSound: document.getElementById('toggleShutterSound'),
     toggleGrid: document.getElementById('toggleGrid'),
 
+    // Elemen Galeri Ala iOS Photos
     previewModal: document.getElementById('previewModal'),
-    btnClosePreview: document.getElementById('btnClosePreview'),
-    tabSingleView: document.getElementById('tabSingleView'),
-    tabGalleryGrid: document.getElementById('tabGalleryGrid'),
-    tabGalleryCount: document.getElementById('tabGalleryCount'),
-    previewLiveBadge: document.getElementById('previewLiveBadge'),
-
     singlePreviewPane: document.getElementById('singlePreviewPane'),
+    btnOpenGallerySheet: document.getElementById('btnOpenGallerySheet'),
+    tabGalleryCount: document.getElementById('tabGalleryCount'),
+    previewDateTitle: document.getElementById('previewDateTitle'),
     previewFileName: document.getElementById('previewFileName'),
+    btnClosePreview: document.getElementById('btnClosePreview'),
+
     previewMediaBox: document.getElementById('previewMediaBox'),
     previewStillImg: document.getElementById('previewStillImg'),
     previewLiveVideo: document.getElementById('previewLiveVideo'),
+    previewLiveBadge: document.getElementById('previewLiveBadge'),
+    previewLiveText: document.getElementById('previewLiveText'),
+
     previewHintText: document.getElementById('previewHintText'),
-    previewMetaInfo: document.getElementById('previewMetaInfo'),
-    btnPlayLivePreview: document.getElementById('btnPlayLivePreview'),
-    btnDeleteCurrent: document.getElementById('btnDeleteCurrent'),
+    iosFilmstripBar: document.getElementById('iosFilmstripBar'),
     btnDownloadJpg: document.getElementById('btnDownloadJpg'),
+    btnPlayLivePreview: document.getElementById('btnPlayLivePreview'),
+    btnToggleInfoSheet: document.getElementById('btnToggleInfoSheet'),
+    btnDeleteCurrent: document.getElementById('btnDeleteCurrent'),
+
+    iosInfoSheet: document.getElementById('iosInfoSheet'),
+    infoSheetFileName: document.getElementById('infoSheetFileName'),
+    btnCloseInfoSheet: document.getElementById('btnCloseInfoSheet'),
+    previewMetaInfo: document.getElementById('previewMetaInfo'),
+    infoTypeVal: document.getElementById('infoTypeVal'),
+    infoDimVal: document.getElementById('infoDimVal'),
+    infoSizeVal: document.getElementById('infoSizeVal'),
 
     galleryGridPane: document.getElementById('galleryGridPane'),
     galleryStorageInfo: document.getElementById('galleryStorageInfo'),
     btnClearAllGallery: document.getElementById('btnClearAllGallery'),
+    btnCloseGallerySheet: document.getElementById('btnCloseGallerySheet'),
+    iosFilterPills: Array.from(document.querySelectorAll('.ios-filter-pill')),
     galleryEmptyState: document.getElementById('galleryEmptyState'),
     galleryGridContainer: document.getElementById('galleryGridContainer'),
 
@@ -323,10 +337,10 @@
     liveEnabled: false,
     aspectRatio: '3:4',
 
-    // Pengaturan Kamera
+    // Pengaturan Kamera (Umpan balik getar default OFF)
     settings: {
       mirrorSelfie: true,
-      haptic: true,
+      haptic: false,
       shutterSound: true,
       grid: false
     },
@@ -343,6 +357,7 @@
     videoSeconds: 0,
 
     galleryItems: [],
+    galleryFilter: 'all',
     activeItem: null,
     activeVideoObjectUrl: null
   };
@@ -741,13 +756,14 @@
   }
 
   function syncOpenGalleryModalIfNeeded(updatedRecord) {
-    if (dom.previewModal.classList.contains('hidden')) return;
+    if (!dom.previewModal || dom.previewModal.classList.contains('hidden')) return;
 
-    if (!dom.galleryGridPane.classList.contains('hidden')) {
+    if (dom.galleryGridPane && !dom.galleryGridPane.classList.contains('hidden')) {
       renderGalleryGrid();
     }
 
     if (
+      dom.singlePreviewPane &&
       !dom.singlePreviewPane.classList.contains('hidden') &&
       state.activeItem &&
       state.activeItem.id === updatedRecord.id &&
@@ -933,7 +949,7 @@
 
   function refreshGalleryCountersAndThumb() {
     const count = state.galleryItems.length;
-    dom.tabGalleryCount.textContent = String(count);
+    if (dom.tabGalleryCount) dom.tabGalleryCount.textContent = String(count);
 
     if (count > 0) {
       const latest = state.galleryItems[0];
@@ -2604,7 +2620,6 @@
     const ex = ox + Math.cos(angleRad) * lengthPx;
     const ey = oy + Math.sin(angleRad) * lengthPx;
 
-    // 1. Kerucut sinar cahaya lebar (wide volumetric light fan)
     const x1 = ox + Math.cos(angleRad - spreadRad) * lengthPx;
     const y1 = oy + Math.sin(angleRad - spreadRad) * lengthPx;
     const x2 = ox + Math.cos(angleRad + spreadRad) * lengthPx;
@@ -2623,7 +2638,6 @@
     ctx.closePath();
     ctx.fill();
 
-    // 2. Halo neon lebar di sepanjang sinar
     const lineGrad = ctx.createLinearGradient(ox, oy, ex, ey);
     lineGrad.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${(0.76 * intensity).toFixed(3)})`);
     lineGrad.addColorStop(0.75, `rgba(${r}, ${g}, ${b}, ${(0.50 * intensity).toFixed(3)})`);
@@ -2636,7 +2650,6 @@
     ctx.lineTo(ex, ey);
     ctx.stroke();
 
-    // 3. Inti laser putih-neon halus
     const wr = Math.min(255, Math.round(r + (255 - r) * 0.72));
     const wg = Math.min(255, Math.round(g + (255 - g) * 0.72));
     const wb = Math.min(255, Math.round(b + (255 - b) * 0.72));
@@ -2666,7 +2679,6 @@
     const oy = state.laserOriginNorm.y * th;
     const maxDim = Math.max(tw, th);
 
-    // 1. Pendaran Kabut Ruangan Luas & Gumpalan Asap Bergulung
     const hazeAlpha = Math.max(state.laserDimLevel * 0.46, pal.intensity * 0.64);
     if (hazeAlpha > 0.01) {
       ctx.save();
@@ -2695,7 +2707,6 @@
 
     if (pal.intensity <= 0.02) return;
 
-    // 2. Kipas Berkas Sinar Laser Volumetrik Lebar Memenuhi Kiri-Kanan Layar
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
@@ -4127,7 +4138,6 @@
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
   }
 
-  // Prioritaskan Codec Hardware Acceleration (H.264/AVC)
   function getOptimalVideoOptions(bitrate = 8_000_000) {
     const codecs = [
       'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
@@ -4152,7 +4162,6 @@
     return { videoBitsPerSecond: bitrate };
   }
 
-  // Gunakan captureStream(0) + requestFrame() agar tiap frame kamera langsung dikunci encoder tanpa jitter
   function buildUnifiedVideoTrack() {
     const vidSize = getAlignedCaptureSize('9:16');
     const recCanvas = dom.videoRecordCanvas;
@@ -4494,7 +4503,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Pratinjau & Antarmuka Galeri Lokal (Lihat, Putar Live, Unduh, Hapus)
+  // 7. Pratinjau & Galeri Lokal Ala iOS Photos (Full-Screen, Filmstrip, Swipe, Info Sheet)
   // --------------------------------------------------------------------------
   function releaseActiveVideoUrl() {
     if (state.activeVideoObjectUrl) {
@@ -4503,20 +4512,103 @@
     }
   }
 
+  function formatIosGalleryDate(timestamp) {
+    const d = new Date(timestamp || Date.now());
+    const now = new Date();
+    const isToday =
+      d.getDate() === now.getDate() &&
+      d.getMonth() === now.getMonth() &&
+      d.getFullYear() === now.getFullYear();
+
+    const timeStr = d.toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit'
+    }).replace('.', ':');
+
+    if (isToday) return `Hari Ini, ${timeStr}`;
+
+    const dateStr = d.toLocaleDateString('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      year: d.getFullYear() !== now.getFullYear() ? 'numeric' : undefined
+    });
+    return `${dateStr}, ${timeStr}`;
+  }
+
+  function renderFilmstripBar(activeId) {
+    if (!dom.iosFilmstripBar) return;
+    dom.iosFilmstripBar.innerHTML = '';
+
+    if (state.galleryItems.length <= 1) {
+      dom.iosFilmstripBar.classList.add('hidden');
+      return;
+    }
+
+    dom.iosFilmstripBar.classList.remove('hidden');
+    for (const item of state.galleryItems) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ios-film-thumb' + (item.id === activeId ? ' active' : '');
+      btn.setAttribute('aria-label', item.fileName);
+
+      const img = document.createElement('img');
+      img.src = item.compactThumbUrl || item.thumbDataUrl;
+      img.alt = '';
+      img.loading = 'lazy';
+      btn.appendChild(img);
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerHaptic(8);
+        openSingleItemPreview(item);
+      });
+
+      dom.iosFilmstripBar.appendChild(btn);
+    }
+
+    requestAnimationFrame(() => {
+      const activeThumb = dom.iosFilmstripBar.querySelector('.ios-film-thumb.active');
+      if (activeThumb) {
+        activeThumb.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      }
+    });
+  }
+
+  function updateInfoSheetDetails(item) {
+    if (!item) return;
+    if (dom.infoSheetFileName) dom.infoSheetFileName.textContent = item.fileName;
+    if (dom.previewMetaInfo) dom.previewMetaInfo.textContent = item.metaText || 'Tersimpan di browser';
+
+    const typeMap = {
+      LIVE: 'Live Photo (JPG+MP4)',
+      PT: 'Foto Potret',
+      VID: 'Video HD',
+      JPG: 'Foto Standar'
+    };
+    if (dom.infoTypeVal) dom.infoTypeVal.textContent = typeMap[item.badgeText] || item.badgeText || 'JPG';
+
+    const dimMatch = (item.metaText || '').match(/(\d+\s*[×x]\s*\d+)/i);
+    if (dom.infoDimVal) {
+      dom.infoDimVal.textContent = dimMatch ? dimMatch[1].replace(/\s+/g, '') : (item.isPureVideo ? '720×1280' : 'HD');
+    }
+
+    const bytes = item.fileSize || (item.blob ? item.blob.size : 0);
+    if (dom.infoSizeVal) {
+      dom.infoSizeVal.textContent = bytes >= 1024 * 1024
+        ? `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+        : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    }
+  }
+
   function switchPreviewTab(tab) {
     const isSingle = tab === 'single' && Boolean(state.activeItem);
-    dom.tabSingleView.classList.toggle('active', isSingle);
-    dom.tabGalleryGrid.classList.toggle('active', !isSingle);
 
-    dom.singlePreviewPane.classList.toggle('hidden', !isSingle);
-    dom.galleryGridPane.classList.toggle('hidden', isSingle);
+    if (dom.singlePreviewPane) dom.singlePreviewPane.classList.toggle('hidden', !isSingle);
+    if (dom.galleryGridPane) dom.galleryGridPane.classList.toggle('hidden', isSingle);
+    if (dom.iosInfoSheet) dom.iosInfoSheet.classList.add('hidden');
 
-    if (isSingle && state.activeItem) {
-      dom.previewLiveBadge.textContent = state.activeItem.badgeText;
-      dom.previewLiveBadge.classList.remove('hidden');
-    } else {
-      dom.previewLiveBadge.classList.add('hidden');
-      dom.previewLiveVideo.pause();
+    if (!isSingle) {
+      if (dom.previewLiveVideo) dom.previewLiveVideo.pause();
       renderGalleryGrid();
     }
   }
@@ -4532,11 +4624,22 @@
     state.activeItem = item;
     releaseActiveVideoUrl();
 
-    dom.previewFileName.textContent = item.fileName;
-    dom.previewStillImg.src = item.thumbDataUrl;
-    dom.previewMetaInfo.textContent = item.metaText;
-    dom.previewLiveBadge.textContent = item.badgeText;
-    dom.previewLiveBadge.classList.remove('hidden');
+    if (dom.singlePreviewPane) dom.singlePreviewPane.classList.remove('chrome-hidden');
+    if (dom.iosInfoSheet) dom.iosInfoSheet.classList.add('hidden');
+
+    if (dom.previewDateTitle) dom.previewDateTitle.textContent = formatIosGalleryDate(item.createdAt);
+    if (dom.previewFileName) dom.previewFileName.textContent = item.fileName;
+    if (dom.previewStillImg) dom.previewStillImg.src = item.thumbDataUrl;
+
+    updateInfoSheetDetails(item);
+    renderFilmstripBar(item.id);
+
+    if (dom.previewLiveBadge) {
+      dom.previewLiveBadge.classList.toggle('hidden', !item.isMotion && item.badgeText !== 'PT');
+      if (dom.previewLiveText) {
+        dom.previewLiveText.textContent = item.isMotion ? 'LIVE' : item.badgeText;
+      }
+    }
 
     dom.previewLiveVideo.playsInline = true;
     dom.previewLiveVideo.setAttribute('playsinline', '');
@@ -4545,8 +4648,8 @@
 
     if (item.isPureVideo && item.mp4Blob) {
       state.activeVideoObjectUrl = URL.createObjectURL(item.mp4Blob);
-      dom.btnPlayLivePreview.classList.add('hidden');
-      dom.previewHintText.classList.add('hidden');
+      if (dom.btnPlayLivePreview) dom.btnPlayLivePreview.classList.add('hidden');
+      if (dom.previewHintText) dom.previewHintText.classList.add('hidden');
       dom.previewLiveVideo.src = state.activeVideoObjectUrl;
       dom.previewLiveVideo.muted = false;
       dom.previewLiveVideo.loop = true;
@@ -4557,15 +4660,15 @@
       });
     } else if (item.isMotion && item.mp4Blob) {
       state.activeVideoObjectUrl = URL.createObjectURL(item.mp4Blob);
-      dom.btnPlayLivePreview.classList.remove('hidden');
-      dom.previewHintText.classList.remove('hidden');
+      if (dom.btnPlayLivePreview) dom.btnPlayLivePreview.classList.remove('hidden');
+      if (dom.previewHintText) dom.previewHintText.classList.remove('hidden');
       dom.previewLiveVideo.src = state.activeVideoObjectUrl;
       dom.previewLiveVideo.muted = true;
       dom.previewLiveVideo.classList.remove('playing');
       playLiveClipOnce();
     } else {
-      dom.btnPlayLivePreview.classList.add('hidden');
-      dom.previewHintText.classList.remove('hidden');
+      if (dom.btnPlayLivePreview) dom.btnPlayLivePreview.classList.add('hidden');
+      if (dom.previewHintText) dom.previewHintText.classList.add('hidden');
       dom.previewLiveVideo.removeAttribute('src');
       dom.previewLiveVideo.classList.remove('playing');
     }
@@ -4574,35 +4677,61 @@
     dom.previewModal.classList.remove('hidden');
   }
 
+  function navigatePreviewByOffset(offset) {
+    if (!state.activeItem || state.galleryItems.length <= 1) return;
+    const idx = state.galleryItems.findIndex((it) => it.id === state.activeItem.id);
+    if (idx < 0) return;
+    const nextIdx = idx + offset;
+    if (nextIdx >= 0 && nextIdx < state.galleryItems.length) {
+      triggerHaptic(8);
+      openSingleItemPreview(state.galleryItems[nextIdx]);
+    }
+  }
+
+  function getFilteredGalleryItems() {
+    const f = state.galleryFilter || 'all';
+    if (f === 'live') return state.galleryItems.filter((it) => it.isMotion);
+    if (f === 'portrait') return state.galleryItems.filter((it) => it.badgeText === 'PT');
+    if (f === 'video') return state.galleryItems.filter((it) => it.isPureVideo);
+    return state.galleryItems;
+  }
+
   function renderGalleryGrid() {
-    const items = state.galleryItems;
-    const totalBytes = items.reduce((acc, it) => acc + (it.fileSize || (it.blob ? it.blob.size : 0)), 0);
+    const allItems = state.galleryItems;
+    const filteredItems = getFilteredGalleryItems();
+    const totalBytes = allItems.reduce((acc, it) => acc + (it.fileSize || (it.blob ? it.blob.size : 0)), 0);
     const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
-    dom.galleryStorageInfo.textContent = `${items.length} file (${totalMb} MB)`;
+    if (dom.galleryStorageInfo) {
+      dom.galleryStorageInfo.textContent = `${allItems.length} item • ${totalMb} MB`;
+    }
 
     dom.galleryGridContainer.innerHTML = '';
-    if (items.length === 0) {
+    if (filteredItems.length === 0) {
       dom.galleryEmptyState.classList.remove('hidden');
       return;
     }
     dom.galleryEmptyState.classList.add('hidden');
 
-    for (const item of items) {
-      const card = document.createElement('div');
-      card.className = 'gallery-card';
+    for (const item of filteredItems) {
+      const cell = document.createElement('div');
+      cell.className = 'ios-photo-cell';
 
       const img = document.createElement('img');
-      img.src = item.thumbDataUrl;
+      img.src = item.compactThumbUrl || item.thumbDataUrl;
       img.alt = item.fileName;
       img.loading = 'lazy';
+      cell.appendChild(img);
 
-      const badge = document.createElement('span');
-      badge.className = 'gallery-card-badge';
-      badge.textContent = item.badgeText;
+      if (item.isMotion || item.isPureVideo || item.badgeText === 'PT') {
+        const badge = document.createElement('span');
+        badge.className = 'ios-cell-badge' + (item.isMotion ? ' live' : '');
+        badge.textContent = item.isMotion ? 'LIVE' : item.badgeText;
+        cell.appendChild(badge);
+      }
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
-      delBtn.className = 'gallery-card-del';
+      delBtn.className = 'ios-cell-del';
       delBtn.setAttribute('aria-label', 'Hapus foto');
       delBtn.textContent = '×';
       delBtn.addEventListener('click', (e) => {
@@ -4611,15 +4740,13 @@
         deleteMediaFromLocalGallery(item.id);
       });
 
-      card.addEventListener('click', () => {
+      cell.addEventListener('click', () => {
         triggerHaptic(10);
         openSingleItemPreview(item);
       });
 
-      card.appendChild(img);
-      card.appendChild(badge);
-      card.appendChild(delBtn);
-      dom.galleryGridContainer.appendChild(card);
+      cell.appendChild(delBtn);
+      dom.galleryGridContainer.appendChild(cell);
     }
   }
 
@@ -4635,20 +4762,24 @@
 
   function playLiveClipOnce() {
     const vid = dom.previewLiveVideo;
-    if (!vid.src) return;
+    if (!vid || !vid.src) return;
     vid.muted = true;
     vid.loop = false;
     vid.classList.remove('playing');
+    if (dom.previewLiveBadge) dom.previewLiveBadge.classList.add('playing-now');
 
     const startPlayback = () => {
       vid.currentTime = 0;
       vid.play().then(() => {
         revealVideoOnlyWhenFrameReady(vid);
-      }).catch(() => {});
+      }).catch(() => {
+        if (dom.previewLiveBadge) dom.previewLiveBadge.classList.remove('playing-now');
+      });
     };
 
     vid.onended = () => {
       vid.classList.remove('playing');
+      if (dom.previewLiveBadge) dom.previewLiveBadge.classList.remove('playing-now');
     };
 
     if (vid.readyState >= 2) {
@@ -5150,6 +5281,7 @@
       saveCameraSettings();
     });
 
+    // Event Listener Galeri Lokal Ala iOS Photos
     dom.btnLastPhoto.addEventListener('click', () => {
       if (state.isRecordingVideo) return;
       triggerHaptic(10);
@@ -5161,31 +5293,134 @@
       }
     });
 
-    dom.tabSingleView.addEventListener('click', () => {
-      if (state.activeItem) switchPreviewTab('single');
-    });
+    if (dom.btnOpenGallerySheet) {
+      dom.btnOpenGallerySheet.addEventListener('click', () => {
+        triggerHaptic(8);
+        switchPreviewTab('gallery');
+      });
+    }
 
-    dom.tabGalleryGrid.addEventListener('click', () => {
-      dom.previewLiveVideo.pause();
-      switchPreviewTab('gallery');
-    });
+    if (dom.btnCloseGallerySheet) {
+      dom.btnCloseGallerySheet.addEventListener('click', () => {
+        triggerHaptic(8);
+        if (state.activeItem && state.galleryItems.length > 0) {
+          openSingleItemPreview(state.activeItem);
+        } else {
+          dom.previewLiveVideo.pause();
+          releaseActiveVideoUrl();
+          dom.previewModal.classList.add('hidden');
+        }
+      });
+    }
 
     dom.btnClosePreview.addEventListener('click', () => {
+      triggerHaptic(8);
       dom.previewLiveVideo.pause();
       releaseActiveVideoUrl();
       dom.previewModal.classList.add('hidden');
     });
 
-    dom.btnPlayLivePreview.addEventListener('click', () => {
-      triggerHaptic(10);
-      playLiveClipOnce();
+    if (dom.btnPlayLivePreview) {
+      dom.btnPlayLivePreview.addEventListener('click', () => {
+        triggerHaptic(10);
+        playLiveClipOnce();
+      });
+    }
+
+    if (dom.btnToggleInfoSheet) {
+      dom.btnToggleInfoSheet.addEventListener('click', () => {
+        triggerHaptic(8);
+        if (dom.iosInfoSheet) {
+          dom.iosInfoSheet.classList.toggle('hidden');
+        }
+      });
+    }
+
+    if (dom.btnCloseInfoSheet) {
+      dom.btnCloseInfoSheet.addEventListener('click', () => {
+        triggerHaptic(8);
+        if (dom.iosInfoSheet) dom.iosInfoSheet.classList.add('hidden');
+      });
+    }
+
+    dom.iosFilterPills.forEach((pill) => {
+      pill.addEventListener('click', () => {
+        triggerHaptic(8);
+        state.galleryFilter = pill.dataset.gfilter || 'all';
+        dom.iosFilterPills.forEach((p) => p.classList.toggle('active', p === pill));
+        renderGalleryGrid();
+      });
     });
 
-    dom.previewMediaBox.addEventListener('click', () => {
-      if (state.activeItem && state.activeItem.isMotion) {
-        playLiveClipOnce();
-      }
-    });
+    if (dom.previewMediaBox) {
+      let pvTouchStartX = 0;
+      let pvTouchStartY = 0;
+      let pvLongPressTimer = null;
+      let pvLongPressed = false;
+
+      dom.previewMediaBox.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1) return;
+        pvTouchStartX = e.touches[0].clientX;
+        pvTouchStartY = e.touches[0].clientY;
+        pvLongPressed = false;
+
+        clearTimeout(pvLongPressTimer);
+        if (state.activeItem && state.activeItem.isMotion) {
+          pvLongPressTimer = setTimeout(() => {
+            pvLongPressed = true;
+            triggerHaptic(12);
+            playLiveClipOnce();
+          }, 260);
+        }
+      }, { passive: true });
+
+      dom.previewMediaBox.addEventListener('touchmove', (e) => {
+        if (e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - pvTouchStartX;
+        const dy = e.touches[0].clientY - pvTouchStartY;
+        if (Math.hypot(dx, dy) > 12) {
+          clearTimeout(pvLongPressTimer);
+        }
+      }, { passive: true });
+
+      dom.previewMediaBox.addEventListener('touchend', (e) => {
+        clearTimeout(pvLongPressTimer);
+        if (pvLongPressed) {
+          pvLongPressed = false;
+          return;
+        }
+        if (!e.changedTouches || e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - pvTouchStartX;
+        const dy = e.changedTouches[0].clientY - pvTouchStartY;
+
+        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+          navigatePreviewByOffset(dx < 0 ? 1 : -1);
+          return;
+        }
+
+        if (dy > 75 && Math.abs(dy) > Math.abs(dx) * 1.4) {
+          dom.previewLiveVideo.pause();
+          releaseActiveVideoUrl();
+          dom.previewModal.classList.add('hidden');
+          return;
+        }
+
+        if (Math.hypot(dx, dy) < 12) {
+          if (dom.iosInfoSheet && !dom.iosInfoSheet.classList.contains('hidden')) {
+            dom.iosInfoSheet.classList.add('hidden');
+          } else if (dom.singlePreviewPane) {
+            dom.singlePreviewPane.classList.toggle('chrome-hidden');
+          }
+        }
+      });
+
+      dom.previewMediaBox.addEventListener('click', (e) => {
+        if (e.detail === 0) return;
+        if (dom.iosInfoSheet && !dom.iosInfoSheet.classList.contains('hidden')) {
+          dom.iosInfoSheet.classList.add('hidden');
+        }
+      });
+    }
 
     dom.btnDeleteCurrent.addEventListener('click', () => {
       if (state.activeItem) {
