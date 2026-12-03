@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 8 Reaksi Gestur (Laser 100% iOS) + 7 Filter + Auto-Save Config
+   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 8 Reaksi Gestur (Laser Volumetrik iOS) + 7 Filter + Auto-Save Config
    ========================================================================== */
 
 (() => {
@@ -37,16 +37,15 @@
     noir: { label: 'Noir', css: 'grayscale(1) contrast(1.42) brightness(0.90)' }
   };
 
-  // Urutan warna laser iOS persis dari video (00:00.500 - 00:03.250):
-  // Ungu/Magenta awal di bawah -> Merah Neon -> Oranye -> Kuning Emas -> Hijau Lime -> Hijau Neon -> Padam
+  // Spektrum warna laser iOS asli: Ungu/Magenta bawah -> Merah -> Oranye -> Kuning -> Hijau Lime -> Hijau Neon -> Padam
   const IOS_LASER_PALETTE_STOPS = [
-    { t: 0.00, rgb: [232, 65, 255], haze: [195, 42, 235], intensity: 0.45 },
-    { t: 0.14, rgb: [255, 24, 62],  haze: [255, 22, 58],  intensity: 1.00 },
-    { t: 0.36, rgb: [255, 102, 16], haze: [245, 92, 14],  intensity: 1.00 },
-    { t: 0.56, rgb: [255, 212, 18], haze: [238, 196, 15], intensity: 1.00 },
-    { t: 0.74, rgb: [188, 255, 28], haze: [168, 235, 22], intensity: 0.98 },
-    { t: 0.90, rgb: [54, 255, 44],  haze: [44, 225, 36],  intensity: 0.92 },
-    { t: 1.00, rgb: [35, 210, 38],  haze: [25, 180, 30],  intensity: 0.00 }
+    { t: 0.00, rgb: [224, 58, 255], haze: [188, 38, 232], intensity: 0.42 },
+    { t: 0.14, rgb: [255, 24, 56],  haze: [248, 20, 52],  intensity: 1.00 },
+    { t: 0.36, rgb: [255, 104, 18], haze: [242, 92, 16],  intensity: 1.00 },
+    { t: 0.56, rgb: [255, 214, 22], haze: [235, 194, 18], intensity: 1.00 },
+    { t: 0.74, rgb: [182, 255, 32], haze: [162, 232, 26], intensity: 0.98 },
+    { t: 0.90, rgb: [48, 255, 52],  haze: [38, 222, 42],  intensity: 0.90 },
+    { t: 1.00, rgb: [30, 205, 42],  haze: [22, 175, 32],  intensity: 0.00 }
   ];
 
   const VALID_FLASH_MODES = ['off', 'auto', 'on'];
@@ -215,6 +214,30 @@
   const reactionBackLayerCanvas = document.createElement('canvas');
   const reactionBackLayerCtx = reactionBackLayerCanvas.getContext('2d');
 
+  // Kanvas tekstur kabut ruangan (Smoke Haze) untuk menerangi berkas kipas laser iOS
+  const laserSmokeTexCanvas = document.createElement('canvas');
+  laserSmokeTexCanvas.width = 180;
+  laserSmokeTexCanvas.height = 180;
+  const laserSmokeTexCtx = laserSmokeTexCanvas.getContext('2d');
+  (function initLaserSmokeTexture() {
+    laserSmokeTexCtx.clearRect(0, 0, 180, 180);
+    const puffs = [
+      [42, 46, 56, 0.34], [128, 38, 62, 0.38], [88, 92, 68, 0.32],
+      [34, 134, 54, 0.30], [142, 128, 60, 0.36], [76, 154, 52, 0.28],
+      [112, 64, 46, 0.32], [58, 108, 48, 0.30]
+    ];
+    for (const [px, py, pr, a] of puffs) {
+      const g = laserSmokeTexCtx.createRadialGradient(px, py, 2, px, py, pr);
+      g.addColorStop(0, `rgba(255, 255, 255, ${a})`);
+      g.addColorStop(0.55, `rgba(255, 255, 255, ${a * 0.45})`);
+      g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      laserSmokeTexCtx.fillStyle = g;
+      laserSmokeTexCtx.beginPath();
+      laserSmokeTexCtx.arc(px, py, pr, 0, Math.PI * 2);
+      laserSmokeTexCtx.fill();
+    }
+  })();
+
   let segImageDataCache = null;
   let audioCtx = null;
   let modeBlurTimer = null;
@@ -261,10 +284,10 @@
     gestureCooldownMap: {},
     activeGestureName: null,
 
-    // State Siklus Laser iOS (Ungu bawah -> Merah -> Oranye -> Kuning -> Hijau -> Naik melewati kepala)
+    // State Siklus Laser Volumetrik iOS
     laserShowActive: false,
     laserShowStartTs: 0,
-    laserShowDurationMs: 3100,
+    laserShowDurationMs: 3200,
     laserDimLevel: 0,
     laserOriginNorm: { x: 0.5, y: 0.72 },
     subjectCenterNorm: { x: 0.5, y: 0.62 },
@@ -380,9 +403,9 @@
       const contrast = (1 + Math.abs(state.exposureBias) * 0.05).toFixed(3);
       parts.push(`brightness(${brightness}) contrast(${contrast})`);
     }
-    // Saat reaksi laser aktif, ruangan & subjek diredupkan persis seperti di video iOS
+    // Saat reaksi laser aktif, ruangan & subjek diredupkan dramatis seperti di video iOS
     if (state.reactionsEnabled && state.laserDimLevel > 0.01) {
-      const dimBright = (1 - state.laserDimLevel * 0.46).toFixed(3);
+      const dimBright = (1 - state.laserDimLevel * 0.48).toFixed(3);
       const dimContrast = (1 + state.laserDimLevel * 0.14).toFixed(3);
       parts.push(`brightness(${dimBright}) contrast(${dimContrast})`);
     }
@@ -1529,13 +1552,13 @@
         return false;
       }
 
-      // Simpan titik pusat badan subjek (sumber pancaran laser dari belakang tubuh)
+      // Simpan titik pusat badan subjek (sumber pancaran kipas laser dari belakang tubuh)
       const normCenterX = sumX / (solidPersonPixels * mw);
       const normCenterY = sumY / (solidPersonPixels * mh);
       const dispCenter = mapVideoNormToDisplayNorm(normCenterX, normCenterY);
       state.subjectCenterNorm = {
         x: dispCenter.x,
-        y: Math.min(0.86, Math.max(0.45, dispCenter.y + 0.12))
+        y: Math.min(0.84, Math.max(0.45, dispCenter.y + 0.14))
       };
 
       segMaskCtx.putImageData(segImageDataCache, 0, 0);
@@ -1962,7 +1985,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0G. Mesin 8 Reaksi Gestur Tangan Real-Time Ala iOS (Laser 100% Sama Video)
+  // 0G. Mesin 8 Reaksi Gestur Tangan Real-Time Ala iOS (Laser Volumetrik iOS)
   // --------------------------------------------------------------------------
   async function ensureGestureRecognizerLoaded() {
     if (state.gestureRecognizerReady && state.gestureRecognizer) return true;
@@ -2038,7 +2061,6 @@
     const ringExt = dist(landmarks[16], wrist) > dist(landmarks[14], wrist) * 1.14;
     const pinkyExt = dist(landmarks[20], wrist) > dist(landmarks[18], wrist) * 1.14;
 
-    // Deteksi Metal/Rock (🤘: telunjuk & kelingking terbuka, tengah & manis terlipat)
     if (indexExt && pinkyExt && !middleExt && !ringExt) {
       return 'Rock_On';
     }
@@ -2196,7 +2218,6 @@
   function spawnThumbBubbleEffect(isUp, handNorm) {
     const hx = handNorm ? handNorm.x : 0.65;
     const hy = handNorm ? handNorm.y : 0.5;
-    // Posisi gelembung pikiran muncul di sisi kiri/kanan atas dekat wajah & tangan seperti di video (00:13.250 & 00:18.500)
     const placeRight = hx >= 0.45;
     const targetX = placeRight ? 0.72 : 0.28;
     const targetY = Math.max(0.24, Math.min(0.42, hy - 0.20));
@@ -2409,7 +2430,7 @@
   }
 
   function stepReactionPhysics(dt, now) {
-    // 1. Siklus Pertunjukan Laser iOS (Ungu bawah -> Merah -> Oranye -> Kuning -> Hijau -> Naik melewati kepala)
+    // 1. Siklus Pertunjukan Laser iOS
     let targetDim = 0.0;
     if (state.laserShowActive) {
       const elapsed = now - state.laserShowStartTs;
@@ -2566,48 +2587,64 @@
     return { rgb: last.rgb, haze: last.haze, intensity: last.intensity };
   }
 
-  // Gambar jalur polyline laser (memancar ke dinding lalu memantul tajam ke atas membentuk < dan >)
-  function drawBouncingIosLaserPath(ctx, points, rgb, alpha, coreWidthPx) {
-    if (alpha <= 0.01 || points.length < 2) return;
+  // Gambar seberkas sinar laser lurus volumetrik yang memancar keluar dari balik tubuh (tanpa garis tertutup)
+  function drawVolumetricLaserRay(ctx, ox, oy, angleRad, lengthPx, rgb, intensity, coreWidthPx) {
+    if (intensity <= 0.01) return;
     const [r, g, b] = rgb;
+    const ex = ox + Math.cos(angleRad) * lengthPx;
+    const ey = oy + Math.sin(angleRad) * lengthPx;
 
-    const strokePolyline = () => {
-      ctx.beginPath();
-      ctx.moveTo(points[0].x, points[0].y);
-      for (let i = 1; i < points.length; i++) {
-        ctx.lineTo(points[i].x, points[i].y);
-      }
-      ctx.stroke();
-    };
+    // 1. Kerucut sinar cahaya tipis (volumetric light fan)
+    const spreadRad = 0.032;
+    const x1 = ox + Math.cos(angleRad - spreadRad) * lengthPx;
+    const y1 = oy + Math.sin(angleRad - spreadRad) * lengthPx;
+    const x2 = ox + Math.cos(angleRad + spreadRad) * lengthPx;
+    const y2 = oy + Math.sin(angleRad + spreadRad) * lengthPx;
 
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'miter';
-    ctx.miterLimit = 6;
+    const coneGrad = ctx.createLinearGradient(ox, oy, ex, ey);
+    coneGrad.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${(0.28 * intensity).toFixed(3)})`);
+    coneGrad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${(0.14 * intensity).toFixed(3)})`);
+    coneGrad.addColorStop(1.0, `rgba(${r}, ${g}, ${b}, 0)`);
 
-    // Lapisan 1: Pendaran kabut laser lebar
-    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.24 * alpha).toFixed(3)})`;
-    ctx.lineWidth = coreWidthPx * 6.8;
-    strokePolyline();
+    ctx.fillStyle = coneGrad;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.closePath();
+    ctx.fill();
 
-    // Lapisan 2: Pendaran neon berwarna
-    ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.62 * alpha).toFixed(3)})`;
-    ctx.lineWidth = coreWidthPx * 3.0;
-    strokePolyline();
+    // 2. Halo neon lembut di sepanjang sinar
+    const lineGrad = ctx.createLinearGradient(ox, oy, ex, ey);
+    lineGrad.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${(0.72 * intensity).toFixed(3)})`);
+    lineGrad.addColorStop(0.75, `rgba(${r}, ${g}, ${b}, ${(0.46 * intensity).toFixed(3)})`);
+    lineGrad.addColorStop(1.0, `rgba(${r}, ${g}, ${b}, 0)`);
 
-    // Lapisan 3: Inti sinar laser putih terang sangat tajam (khas iOS video 00:01 - 00:03)
-    const whiteR = Math.min(255, Math.round(r + (255 - r) * 0.80));
-    const whiteG = Math.min(255, Math.round(g + (255 - g) * 0.80));
-    const whiteB = Math.min(255, Math.round(b + (255 - b) * 0.80));
-    ctx.strokeStyle = `rgba(${whiteR}, ${whiteG}, ${whiteB}, ${(0.98 * alpha).toFixed(3)})`;
+    ctx.strokeStyle = lineGrad;
+    ctx.lineWidth = coreWidthPx * 4.4;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+
+    // 3. Inti laser putih-neon halus (bukan garis kaku tebal)
+    const wr = Math.min(255, Math.round(r + (255 - r) * 0.72));
+    const wg = Math.min(255, Math.round(g + (255 - g) * 0.72));
+    const wb = Math.min(255, Math.round(b + (255 - b) * 0.72));
+    const coreGrad = ctx.createLinearGradient(ox, oy, ex, ey);
+    coreGrad.addColorStop(0.0, `rgba(${wr}, ${wg}, ${wb}, ${(0.95 * intensity).toFixed(3)})`);
+    coreGrad.addColorStop(0.80, `rgba(${wr}, ${wg}, ${wb}, ${(0.65 * intensity).toFixed(3)})`);
+    coreGrad.addColorStop(1.0, `rgba(${wr}, ${wg}, ${wb}, 0)`);
+
+    ctx.strokeStyle = coreGrad;
     ctx.lineWidth = coreWidthPx;
-    strokePolyline();
-
-    ctx.restore();
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
   }
 
-  // Gambar Efek Laser iOS 100% Identik dengan Video (00:00.500 - 00:03.250 & 00:06.500 - 00:09.500)
+  // Efek Laser Volumetrik + Kabut Ruangan iOS (sesuai video referensi 121988.mp4)
   function drawLaserBeamsLayer(ctx, tw, th, now = performance.now()) {
     if (!state.laserShowActive && state.laserDimLevel <= 0.01) return;
 
@@ -2616,36 +2653,35 @@
     const pal = sampleIosLaserPalette(u);
     const [hr, hg, hb] = pal.haze;
 
-    // 1. Kabut Atmosfer Ruangan & Gumpalan Asap Tipis yang Tertembus Laser
-    const hazeAlpha = Math.max(state.laserDimLevel * 0.36, pal.intensity * 0.48);
+    const ox = state.laserOriginNorm.x * tw;
+    const oy = state.laserOriginNorm.y * th;
+    const maxDim = Math.max(tw, th);
+
+    // 1. Pendaran Kabut Ruangan & Gumpalan Asap Bergulung yang Tertembus Laser
+    const hazeAlpha = Math.max(state.laserDimLevel * 0.42, pal.intensity * 0.58);
     if (hazeAlpha > 0.01) {
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
 
-      const ox = state.laserOriginNorm.x * tw;
-      const oy = state.laserOriginNorm.y * th;
-      const maxDim = Math.max(tw, th);
-
-      // Pendaran atmosfer ruangan atas
-      const roomGlow = ctx.createRadialGradient(ox, th * 0.35, maxDim * 0.05, ox, th * 0.38, maxDim * 0.88);
-      roomGlow.addColorStop(0.0, `rgba(${hr}, ${hg}, ${hb}, ${(0.56 * hazeAlpha).toFixed(3)})`);
-      roomGlow.addColorStop(0.55, `rgba(${hr}, ${hg}, ${hb}, ${(0.32 * hazeAlpha).toFixed(3)})`);
+      // Kabut cahaya ruangan menyebar dari balik tubuh ke langit-langit
+      const roomGlow = ctx.createRadialGradient(ox, oy * 0.75, maxDim * 0.04, ox, th * 0.36, maxDim * 0.92);
+      roomGlow.addColorStop(0.0, `rgba(${hr}, ${hg}, ${hb}, ${(0.64 * hazeAlpha).toFixed(3)})`);
+      roomGlow.addColorStop(0.50, `rgba(${hr}, ${hg}, ${hb}, ${(0.36 * hazeAlpha).toFixed(3)})`);
       roomGlow.addColorStop(1.0, `rgba(${hr}, ${hg}, ${hb}, 0)`);
       ctx.fillStyle = roomGlow;
       ctx.fillRect(0, 0, tw, th);
 
-      // Gumpalan asap/kabut bergerak di dinding kanan & kiri atas (terlihat jelas di frame 00:01.000 & 00:02.250)
-      const smokeShift = Math.sin(u * Math.PI * 2.0) * tw * 0.05;
-      const smoke1 = ctx.createRadialGradient(tw * 0.72 + smokeShift, th * 0.24, 6, tw * 0.72 + smokeShift, th * 0.24, tw * 0.34);
-      smoke1.addColorStop(0, `rgba(${hr}, ${hg}, ${hb}, ${(0.52 * hazeAlpha).toFixed(3)})`);
-      smoke1.addColorStop(1, `rgba(${hr}, ${hg}, ${hb}, 0)`);
-      ctx.fillStyle = smoke1;
-      ctx.fillRect(0, 0, tw, th);
+      // Lapisan kabut asap bertekstur yang melayang perlahan (tampak seperti asap terkena lampu panggung/laser)
+      ctx.globalAlpha = Math.min(0.68, hazeAlpha * 0.85);
+      const drift1 = Math.sin(u * Math.PI * 1.6) * tw * 0.08;
+      const drift2 = Math.cos(u * Math.PI * 1.4) * tw * 0.07;
+      ctx.drawImage(laserSmokeTexCanvas, -tw * 0.08 + drift1, -th * 0.04, tw * 1.16, th * 0.78);
+      ctx.drawImage(laserSmokeTexCanvas, -tw * 0.10 - drift2, th * 0.06, tw * 1.20, th * 0.72);
 
-      const smoke2 = ctx.createRadialGradient(tw * 0.28 - smokeShift, th * 0.28, 6, tw * 0.28 - smokeShift, th * 0.28, tw * 0.32);
-      smoke2.addColorStop(0, `rgba(${hr}, ${hg}, ${hb}, ${(0.48 * hazeAlpha).toFixed(3)})`);
-      smoke2.addColorStop(1, `rgba(${hr}, ${hg}, ${hb}, 0)`);
-      ctx.fillStyle = smoke2;
+      // Tint warna kabut asap
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = `rgb(${hr}, ${hg}, ${hb})`;
       ctx.fillRect(0, 0, tw, th);
 
       ctx.restore();
@@ -2653,97 +2689,58 @@
 
     if (pal.intensity <= 0.02) return;
 
-    const ox = state.laserOriginNorm.x * tw;
-    const oy = state.laserOriginNorm.y * th;
-    const coreW = Math.max(2.3, tw * 0.0058);
+    // 2. Kipas Berkas Sinar Laser Volumetrik Memancar Keluar Bingkai (tidak tertutup/tidak membentuk poligon)
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
 
-    // Fase 00:00.500: garis laser ungu horizontal di belakang bahu sebelum menyapu naik
+    const rayLen = maxDim * 1.25;
+    const coreW = Math.max(1.8, tw * 0.0042);
+
+    // Fase awal 00:00.500: sapuan horizontal ungu/magenta lembut di belakang bahu
     if (u < 0.14) {
-      const preAlpha = (u / 0.14) * 0.85;
-      const barY = th * (0.64 - (u / 0.14) * 0.04);
-      drawBouncingIosLaserPath(
-        ctx,
-        [
-          { x: -tw * 0.05, y: barY },
-          { x: tw * 1.05, y: barY }
-        ],
-        pal.rgb,
-        preAlpha,
-        coreW * 0.95
-      );
+      const preAlpha = (u / 0.14) * 0.75;
+      drawVolumetricLaserRay(ctx, ox, oy * 0.90, -Math.PI * 0.96, rayLen, pal.rgb, preAlpha, coreW);
+      drawVolumetricLaserRay(ctx, ox, oy * 0.90, -Math.PI * 0.04, rayLen, pal.rgb, preAlpha, coreW);
+      ctx.restore();
       return;
     }
 
-    // Fase 00:01.000 - 00:03.250:
-    // Sapuan naik dari bawah ke atas (sweepProgress 0 -> 1)
-    const sweepProgress = Math.min(1, (u - 0.14) / 0.86);
+    // Fase utama: kipas laser simetris menyapu dari melebar ke samping menuju ke atas melewati kepala
+    const sweep = Math.min(1, (u - 0.14) / 0.86);
+    const wave = Math.sin(sweep * Math.PI * 3.0) * 0.045;
 
-    // Titik pantul di dinding kiri & kanan bergerak naik dari tengah-bawah menuju sudut atas
-    const wallLeftX = tw * (0.04 + sweepProgress * 0.06);
-    const wallRightX = tw * (0.96 - sweepProgress * 0.06);
-    const wallBounceY = th * (0.56 - sweepProgress * 0.44);
+    // Sudut berkas utama kiri & kanan menyapu dari samping (-162° / -18°) naik mendekati atas (-96° / -84°)
+    const outerLeftAngle = -Math.PI * (0.90 - sweep * 0.36) + wave;
+    const outerRightAngle = -Math.PI * (0.10 + sweep * 0.36) - wave;
 
-    // Berkas pantulan ke atas menyapu dari melebar menuju bertemu/menyilang di atas kepala lalu keluar
-    const topTargetLeftX = tw * (0.06 + sweepProgress * 0.62);
-    const topTargetRightX = tw * (0.94 - sweepProgress * 0.62);
-    const topTargetY = -th * 0.08;
+    // Berkas dalam menyapu lebih cepat ke atas melewati kepala
+    const innerLeftAngle = -Math.PI * (0.76 - sweep * 0.25) - wave * 0.8;
+    const innerRightAngle = -Math.PI * (0.24 + sweep * 0.25) + wave * 0.8;
 
-    // Berkas Kiri (<): dari balik punggung -> dinding kiri -> memantul tajam ke atas
-    drawBouncingIosLaserPath(
-      ctx,
-      [
-        { x: ox, y: oy },
-        { x: wallLeftX, y: wallBounceY },
-        { x: topTargetLeftX, y: topTargetY }
-      ],
-      pal.rgb,
-      pal.intensity,
-      coreW * 1.12
-    );
+    // Sinar aksen kipas tambahan (membentuk kipas sinar laser konser/iOS)
+    const accentLeftAngle = -Math.PI * (0.83 - sweep * 0.31) + wave * 1.2;
+    const accentRightAngle = -Math.PI * (0.17 + sweep * 0.31) - wave * 1.2;
 
-    // Berkas Kanan (>): dari balik punggung -> dinding kanan -> memantul tajam ke atas
-    drawBouncingIosLaserPath(
-      ctx,
-      [
-        { x: ox, y: oy },
-        { x: wallRightX, y: wallBounceY },
-        { x: topTargetRightX, y: topTargetY }
-      ],
-      pal.rgb,
-      pal.intensity,
-      coreW * 1.12
-    );
+    drawVolumetricLaserRay(ctx, ox, oy, outerLeftAngle, rayLen, pal.rgb, pal.intensity, coreW * 1.15);
+    drawVolumetricLaserRay(ctx, ox, oy, outerRightAngle, rayLen, pal.rgb, pal.intensity, coreW * 1.15);
 
-    // Berkas pantulan sekunder tipis yang mengikuti sapuan (membentuk efek lapisan laser ganda seperti di 00:01.250 - 00:02.500)
-    const innerBounceLeftX = tw * (0.14 + sweepProgress * 0.10);
-    const innerBounceRightX = tw * (0.86 - sweepProgress * 0.10);
-    const innerBounceY = th * (0.48 - sweepProgress * 0.48);
+    drawVolumetricLaserRay(ctx, ox, oy, innerLeftAngle, rayLen, pal.rgb, pal.intensity * 0.88, coreW * 0.92);
+    drawVolumetricLaserRay(ctx, ox, oy, innerRightAngle, rayLen, pal.rgb, pal.intensity * 0.88, coreW * 0.92);
 
-    if (sweepProgress < 0.88) {
-      const secAlpha = pal.intensity * 0.82;
-      drawBouncingIosLaserPath(
-        ctx,
-        [
-          { x: ox, y: oy * 0.94 },
-          { x: innerBounceLeftX, y: innerBounceY },
-          { x: topTargetLeftX + tw * 0.14, y: topTargetY }
-        ],
-        pal.rgb,
-        secAlpha,
-        coreW * 0.82
-      );
-      drawBouncingIosLaserPath(
-        ctx,
-        [
-          { x: ox, y: oy * 0.94 },
-          { x: innerBounceRightX, y: innerBounceY },
-          { x: topTargetRightX - tw * 0.14, y: topTargetY }
-        ],
-        pal.rgb,
-        secAlpha,
-        coreW * 0.82
-      );
-    }
+    drawVolumetricLaserRay(ctx, ox, oy, accentLeftAngle, rayLen, pal.rgb, pal.intensity * 0.62, coreW * 0.72);
+    drawVolumetricLaserRay(ctx, ox, oy, accentRightAngle, rayLen, pal.rgb, pal.intensity * 0.62, coreW * 0.72);
+
+    // Pendaran sumber laser di balik punggung
+    const sourceGlow = ctx.createRadialGradient(ox, oy, 2, ox, oy, tw * 0.28);
+    sourceGlow.addColorStop(0, `rgba(${pal.rgb[0]}, ${pal.rgb[1]}, ${pal.rgb[2]}, ${(0.65 * pal.intensity).toFixed(3)})`);
+    sourceGlow.addColorStop(1, `rgba(${pal.rgb[0]}, ${pal.rgb[1]}, ${pal.rgb[2]}, 0)`);
+    ctx.fillStyle = sourceGlow;
+    ctx.beginPath();
+    ctx.arc(ox, oy, tw * 0.28, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
   }
 
   // Gambar awan mendung & hujan deras (👎👎)
@@ -2827,7 +2824,7 @@
     ctx.restore();
   }
 
-  // Gambar Ikon Jempol Putih Bersih Khas iOS (seperti frame 00:13.250 & 00:18.500)
+  // Gambar Ikon Jempol Putih Bersih Khas iOS
   function drawCleanIosThumbGlyph(ctx, isUp, rMain) {
     ctx.save();
     if (!isUp) {
@@ -2839,7 +2836,6 @@
     ctx.shadowColor = 'rgba(0, 0, 0, 0.18)';
     ctx.shadowBlur = s * 0.25;
 
-    // Pergelangan / manset kiri
     const cuffX = -s * 0.92;
     const cuffY = -s * 0.12;
     const cuffW = s * 0.34;
@@ -2848,7 +2844,6 @@
     ctx.roundRect(cuffX, cuffY, cuffW, cuffH, s * 0.10);
     ctx.fill();
 
-    // Telapak + ibu jari terangkat + 4 jari terlipat
     ctx.beginPath();
     ctx.moveTo(-s * 0.46, -s * 0.12);
     ctx.lineTo(-s * 0.14, -s * 0.78);
@@ -2938,7 +2933,7 @@
       state.fireworkRockets.length > 0 ||
       state.reactionParticles.some((p) => p.kind === 'firework');
 
-    // A. Lapisan Belakang Subjek (Laser iOS, Awan Mendung, Kembang Api)
+    // A. Lapisan Belakang Subjek (Laser Volumetrik iOS, Awan Mendung, Kembang Api)
     if (hasBackLayer) {
       if (reactionBackLayerCanvas.width !== tw || reactionBackLayerCanvas.height !== th) {
         reactionBackLayerCanvas.width = tw;
@@ -2971,7 +2966,7 @@
         reactionBackLayerCtx.restore();
       }
 
-      // Potong area tubuh subjek agar garis laser & kabut warna tetap berada di BELAKANG badan
+      // Potong area tubuh subjek agar berkas laser & kabut cahaya berada di BELAKANG badan
       const vid = dom.viewfinder;
       if (state.hasValidPersonMask && segFeatherCanvas.width && vid && vid.videoWidth && vid.videoHeight) {
         const srcW = vid.videoWidth;
