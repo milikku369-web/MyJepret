@@ -2586,7 +2586,7 @@
   }
 
   // Gambar berkas sinar laser volumetrik lebar yang menyebar luas keluar bingkai
-  function drawVolumetricLaserRay(ctx, ox, oy, angleRad, lengthPx, rgb, intensity, coreWidthPx, spreadRad = 0.11) {
+  function drawVolumetricLaserRay(ctx, ox, oy, angleRad, lengthPx, rgb, intensity, coreWidthPx, spreadRad = 0.12) {
     if (intensity <= 0.01) return;
     const [r, g, b] = rgb;
     const ex = ox + Math.cos(angleRad) * lengthPx;
@@ -2691,7 +2691,6 @@
     const rayLen = maxDim * 1.45;
     const coreW = Math.max(2.2, tw * 0.0052);
 
-    // Fase awal: sapuan horizontal ungu/magenta lebar menyentuh tepi kiri & kanan
     if (u < 0.14) {
       const preAlpha = (u / 0.14) * 0.85;
       drawVolumetricLaserRay(ctx, ox, oy * 0.90, -Math.PI * 0.98, rayLen, pal.rgb, preAlpha, coreW * 1.1, 0.14);
@@ -2700,23 +2699,18 @@
       return;
     }
 
-    // Fase utama: kipas laser terbuka sangat lebar dari sisi tepi layar (-175° & -5°) menyapu ke atas
     const sweep = Math.min(1, (u - 0.14) / 0.86);
     const wave = Math.sin(sweep * Math.PI * 3.0) * 0.055;
 
-    // Sepasang sayap luar sangat lebar (menyapu sampai sisi samping bawah-tengah ruangan)
     const wideWingLeft = -Math.PI * (0.97 - sweep * 0.24) + wave;
     const wideWingRight = -Math.PI * (0.03 + sweep * 0.24) - wave;
 
-    // Sepasang berkas utama lebar
     const outerLeftAngle = -Math.PI * (0.88 - sweep * 0.30) + wave * 0.8;
     const outerRightAngle = -Math.PI * (0.12 + sweep * 0.30) - wave * 0.8;
 
-    // Sepasang berkas aksen kipas tengah-atas
     const innerLeftAngle = -Math.PI * (0.74 - sweep * 0.21) - wave * 0.9;
     const innerRightAngle = -Math.PI * (0.26 + sweep * 0.21) + wave * 0.9;
 
-    // Sepasang sinar tipis pengisi kipas
     const fillLeftAngle = -Math.PI * (0.81 - sweep * 0.26) + wave * 1.1;
     const fillRightAngle = -Math.PI * (0.19 + sweep * 0.26) - wave * 1.1;
 
@@ -2732,7 +2726,6 @@
     drawVolumetricLaserRay(ctx, ox, oy, fillLeftAngle, rayLen, pal.rgb, pal.intensity * 0.68, coreW * 0.78, 0.10);
     drawVolumetricLaserRay(ctx, ox, oy, fillRightAngle, rayLen, pal.rgb, pal.intensity * 0.68, coreW * 0.78, 0.10);
 
-    // Pendaran sumber laser lebar di balik punggung
     const sourceGlow = ctx.createRadialGradient(ox, oy, 2, ox, oy, tw * 0.36);
     sourceGlow.addColorStop(0, `rgba(${pal.rgb[0]}, ${pal.rgb[1]}, ${pal.rgb[2]}, ${(0.72 * pal.intensity).toFixed(3)})`);
     sourceGlow.addColorStop(1, `rgba(${pal.rgb[0]}, ${pal.rgb[1]}, ${pal.rgb[2]}, 0)`);
@@ -2967,7 +2960,6 @@
         reactionBackLayerCtx.restore();
       }
 
-      // Potong area tubuh subjek agar berkas laser & kabut cahaya berada di BELAKANG badan
       const vid = dom.viewfinder;
       if (state.hasValidPersonMask && segFeatherCanvas.width && vid && vid.videoWidth && vid.videoHeight) {
         const srcW = vid.videoWidth;
@@ -3465,10 +3457,24 @@
     if (persist) saveCameraSettings();
   }
 
+  function parseTimerOptionSeconds(btn) {
+    if (!btn) return 0;
+    const raw =
+      btn.dataset.timerVal ??
+      btn.dataset.timer ??
+      btn.dataset.seconds ??
+      btn.dataset.sec ??
+      btn.getAttribute('value') ??
+      btn.textContent;
+    const digits = String(raw || '').replace(/\D/g, '');
+    return digits ? parseInt(digits, 10) : 0;
+  }
+
   function setTimerSecondsUI(seconds, { persist = true } = {}) {
-    const rawVal = parseInt(String(seconds), 10) || 0;
+    const rawVal = parseInt(String(seconds).replace(/\D/g, ''), 10) || 0;
     const val = VALID_TIMERS.includes(rawVal) ? rawVal : 0;
     state.timerSeconds = val;
+
     if (dom.btnTimer) {
       dom.btnTimer.dataset.timer = String(val);
       if (val > 0) {
@@ -3480,11 +3486,17 @@
       }
     }
 
+    dom.timerOptBtns = Array.from(document.querySelectorAll('#timerPickerTray .timer-opt-btn, #timerPickerTray button'));
     dom.timerOptBtns.forEach((btn) => {
-      const btnSec = parseInt(String(btn.dataset.timerVal ?? btn.dataset.timer ?? btn.textContent), 10) || 0;
+      const btnSec = parseTimerOptionSeconds(btn);
       btn.classList.toggle('active', btnSec === val);
     });
     if (persist) saveCameraSettings();
+  }
+
+  function openTimerPicker() {
+    if (!dom.timerPickerTray) return;
+    dom.timerPickerTray.classList.remove('hidden');
   }
 
   function closeTimerPicker() {
@@ -3501,7 +3513,6 @@
     state.isCountdownRunning = false;
     if (dom.countdownOverlay) {
       dom.countdownOverlay.classList.add('hidden');
-      dom.countdownOverlay.style.display = 'none';
       dom.countdownOverlay.setAttribute('aria-hidden', 'true');
     }
     if (dom.btnShutter) {
@@ -3522,8 +3533,6 @@
 
     if (dom.countdownOverlay) {
       dom.countdownOverlay.classList.remove('hidden');
-      dom.countdownOverlay.style.display = 'flex';
-      dom.countdownOverlay.style.zIndex = '45';
       dom.countdownOverlay.setAttribute('aria-hidden', 'false');
     }
 
@@ -4766,6 +4775,15 @@
       });
     }
 
+    // Pastikan sentuhan pada tray timer / flash / filter / kontrol tidak tertangkap oleh viewfinderStage
+    const isOverlayUiTarget = (target) =>
+      Boolean(
+        target &&
+          target.closest(
+            '#btnFocusLockToggle, #portraitLightingDock, #timerPickerTray, #flashPickerTray, #filterPickerTray'
+          )
+      );
+
     let touchStartX = 0;
     let touchStartY = 0;
     let initialPinchDist = 0;
@@ -4786,8 +4804,7 @@
     };
 
     dom.viewfinderStage.addEventListener('touchstart', (e) => {
-      if (e.target && e.target.closest('#btnFocusLockToggle')) return;
-      if (e.target && e.target.closest('#portraitLightingDock')) return;
+      if (isOverlayUiTarget(e.target)) return;
 
       if (e.touches.length === 2) {
         clearVfLongPress();
@@ -4816,6 +4833,8 @@
     }, { passive: true });
 
     dom.viewfinderStage.addEventListener('touchmove', (e) => {
+      if (isOverlayUiTarget(e.target)) return;
+
       if (e.touches.length === 2 && initialPinchDist > 0) {
         clearVfLongPress();
         const dx = e.touches[0].clientX - e.touches[1].clientX;
@@ -4842,6 +4861,7 @@
 
     dom.viewfinderStage.addEventListener('touchend', (e) => {
       clearVfLongPress();
+      if (isOverlayUiTarget(e.target)) return;
 
       if (isDraggingExposure) {
         isDraggingExposure = false;
@@ -4893,8 +4913,7 @@
     });
 
     dom.viewfinderStage.addEventListener('click', (e) => {
-      if (e.target && e.target.closest('#btnFocusLockToggle')) return;
-      if (e.target && e.target.closest('#portraitLightingDock')) return;
+      if (isOverlayUiTarget(e.target)) return;
       if (e.detail === 0) return;
       if (!dom.flashPickerTray.classList.contains('hidden')) {
         dom.flashPickerTray.classList.add('hidden');
@@ -4986,32 +5005,45 @@
         dom.flashPickerTray.classList.add('hidden');
         closeFilterPicker();
         if (dom.timerPickerTray) {
-          dom.timerPickerTray.classList.toggle('hidden');
+          if (dom.timerPickerTray.classList.contains('hidden')) {
+            openTimerPicker();
+          } else {
+            closeTimerPicker();
+          }
         }
       });
     }
 
-    // Delegasi klik pada timerPickerTray agar pasti terbaca walau elemen anak (span/svg) yang diklik
     if (dom.timerPickerTray) {
-      dom.timerPickerTray.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const btn = e.target.closest('.timer-opt-btn');
+      let lastTimerSelectTs = 0;
+      const handleTimerOptionSelect = (e) => {
+        const btn = e.target.closest('.timer-opt-btn, button');
         if (!btn) return;
-        const chosenSec = parseInt(String(btn.dataset.timerVal ?? btn.dataset.timer ?? btn.textContent), 10) || 0;
+        e.stopPropagation();
+        if (e.type === 'touchend') e.preventDefault();
+
+        const now = performance.now();
+        if (now - lastTimerSelectTs < 240) return;
+        lastTimerSelectTs = now;
+
+        const chosenSec = parseTimerOptionSeconds(btn);
         triggerHaptic(12);
         setTimerSecondsUI(chosenSec);
         closeTimerPicker();
-      });
+      };
+
+      dom.timerPickerTray.addEventListener('touchend', handleTimerOptionSelect, { passive: false });
+      dom.timerPickerTray.addEventListener('click', handleTimerOptionSelect);
     }
 
     document.addEventListener('click', (e) => {
       if (!dom.flashPickerTray.classList.contains('hidden')) {
-        if (!dom.flashPickerTray.contains(e.target) && e.target !== dom.btnFlash) {
+        if (!dom.flashPickerTray.contains(e.target) && !dom.btnFlash.contains(e.target)) {
           dom.flashPickerTray.classList.add('hidden');
         }
       }
       if (dom.filterPickerTray && !dom.filterPickerTray.classList.contains('hidden')) {
-        if (!dom.filterPickerTray.contains(e.target) && e.target !== dom.btnFilter) {
+        if (!dom.filterPickerTray.contains(e.target) && !dom.btnFilter.contains(e.target)) {
           closeFilterPicker();
         }
       }
