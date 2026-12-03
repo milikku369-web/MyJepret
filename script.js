@@ -156,39 +156,40 @@
     toggleShutterSound: document.getElementById('toggleShutterSound'),
     toggleGrid: document.getElementById('toggleGrid'),
 
-    previewModal: document.getElementById('previewModal'),
-    btnClosePreview: document.getElementById('btnClosePreview'),
+    // Elemen Galeri Lokal (Disinkronkan tepat dengan ID di index.html)
+    galleryModal: document.getElementById('galleryModal'),
+    galleryBrowserView: document.getElementById('galleryBrowserView'),
+    btnCloseGallery: document.getElementById('btnCloseGallery'),
+    btnSelectMode: document.getElementById('btnSelectMode'),
     btnClearAllGallery: document.getElementById('btnClearAllGallery'),
     galleryStorageInfo: document.getElementById('galleryStorageInfo'),
-    previewFileName: document.getElementById('previewFileName'),
+    galFilterChips: Array.from(document.querySelectorAll('.gal-chip')),
+    galleryEmptyState: document.getElementById('galleryEmptyState'),
+    galleryGridContainer: document.getElementById('galleryGridContainer'),
+    galSelectionBar: document.getElementById('galSelectionBar'),
+    galSelectedCountText: document.getElementById('galSelectedCountText'),
+    btnBatchDownload: document.getElementById('btnBatchDownload'),
+    btnBatchDelete: document.getElementById('btnBatchDelete'),
+
+    galleryViewerView: document.getElementById('galleryViewerView'),
+    btnBackToGrid: document.getElementById('btnBackToGrid'),
+    viewerDateTitle: document.getElementById('viewerDateTitle'),
+    viewerIndexCounter: document.getElementById('viewerIndexCounter'),
     previewLiveBadge: document.getElementById('previewLiveBadge'),
     previewMediaBox: document.getElementById('previewMediaBox'),
     previewStillImg: document.getElementById('previewStillImg'),
     previewLiveVideo: document.getElementById('previewLiveVideo'),
-    previewHintText: document.getElementById('previewHintText'),
-    previewMetaInfo: document.getElementById('previewMetaInfo'),
-    btnPlayLivePreview: document.getElementById('btnPlayLivePreview'),
-    btnDownloadJpg: document.getElementById('btnDownloadJpg'),
-    btnDeleteCurrent: document.getElementById('btnDeleteCurrent'),
-    galleryEmptyState: document.getElementById('galleryEmptyState'),
-    galleryGridContainer: document.getElementById('galleryGridContainer'),
-
-    // Elemen opsional jika menggunakan layout galeri iOS Photos baru
-    galBrowserView: document.getElementById('galBrowserView'),
-    btnGalSelectToggle: document.getElementById('btnGalSelectToggle'),
-    galFilterChips: Array.from(document.querySelectorAll('.gal-chip')),
-    galSelectionBar: document.getElementById('galSelectionBar'),
-    galSelectedCountText: document.getElementById('galSelectedCountText'),
-    btnGalDownloadSelected: document.getElementById('btnGalDownloadSelected'),
-    btnGalDeleteSelected: document.getElementById('btnGalDeleteSelected'),
-    galViewerView: document.getElementById('galViewerView'),
-    btnBackToGrid: document.getElementById('btnBackToGrid'),
-    galViewerDate: document.getElementById('galViewerDate'),
-    galViewerCounter: document.getElementById('galViewerCounter'),
+    galLiveHintToast: document.getElementById('galLiveHintToast'),
     galInfoSheet: document.getElementById('galInfoSheet'),
+    previewFileName: document.getElementById('previewFileName'),
     btnCloseInfoSheet: document.getElementById('btnCloseInfoSheet'),
+    previewMetaInfo: document.getElementById('previewMetaInfo'),
     galFilmstrip: document.getElementById('galFilmstrip'),
-    btnToggleInfoSheet: document.getElementById('btnToggleInfoSheet'),
+    btnDownloadJpg: document.getElementById('btnDownloadJpg'),
+    btnPlayLivePreview: document.getElementById('btnPlayLivePreview'),
+    btnPlayLiveLabel: document.getElementById('btnPlayLiveLabel'),
+    btnToggleMediaInfo: document.getElementById('btnToggleMediaInfo'),
+    btnDeleteCurrent: document.getElementById('btnDeleteCurrent'),
 
     bufferCanvas: document.getElementById('bufferCanvas'),
     videoRecordCanvas: document.getElementById('videoRecordCanvas')
@@ -374,10 +375,6 @@
     : null;
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  function hasSplitGalleryLayout() {
-    return Boolean(dom.galBrowserView && dom.galViewerView);
-  }
 
   function isFrontCameraActive() {
     if (state.videoTrack && typeof state.videoTrack.getSettings === 'function') {
@@ -761,33 +758,21 @@
   }
 
   function syncOpenGalleryModalIfNeeded(updatedRecord) {
-    if (!dom.previewModal || dom.previewModal.classList.contains('hidden')) return;
+    if (!dom.galleryModal || dom.galleryModal.classList.contains('hidden')) return;
 
-    if (hasSplitGalleryLayout()) {
-      if (!dom.galBrowserView.classList.contains('hidden')) {
-        renderGalleryGrid();
-      }
-      if (
-        !dom.galViewerView.classList.contains('hidden') &&
-        state.activeItem &&
-        state.activeItem.id === updatedRecord.id &&
-        updatedRecord.isMotion &&
-        updatedRecord.mp4Blob &&
-        !state.activeVideoObjectUrl
-      ) {
-        openSingleItemPreview(updatedRecord);
-      }
-    } else {
+    if (dom.galleryBrowserView && !dom.galleryBrowserView.classList.contains('hidden')) {
       renderGalleryGrid();
-      if (
-        state.activeItem &&
-        state.activeItem.id === updatedRecord.id &&
-        updatedRecord.isMotion &&
-        updatedRecord.mp4Blob &&
-        !state.activeVideoObjectUrl
-      ) {
-        openSingleItemPreview(updatedRecord);
-      }
+    }
+    if (
+      dom.galleryViewerView &&
+      !dom.galleryViewerView.classList.contains('hidden') &&
+      state.activeItem &&
+      state.activeItem.id === updatedRecord.id &&
+      updatedRecord.isMotion &&
+      updatedRecord.mp4Blob &&
+      !state.activeVideoObjectUrl
+    ) {
+      openSingleItemPreview(updatedRecord);
     }
   }
 
@@ -929,23 +914,12 @@
 
     if (state.activeItem && state.activeItem.id === id) {
       const nextFiltered = getFilteredGalleryItems();
-      if (hasSplitGalleryLayout()) {
-        if (nextFiltered.length > 0 && !dom.galViewerView.classList.contains('hidden')) {
-          const nextIdx = Math.min(Math.max(0, deletedIndexInFiltered), nextFiltered.length - 1);
-          openSingleItemPreview(nextFiltered[nextIdx]);
-        } else {
-          state.activeItem = state.galleryItems[0] || null;
-          switchGalleryScreen('browser');
-        }
+      if (nextFiltered.length > 0 && dom.galleryViewerView && !dom.galleryViewerView.classList.contains('hidden')) {
+        const nextIdx = Math.min(Math.max(0, deletedIndexInFiltered), nextFiltered.length - 1);
+        openSingleItemPreview(nextFiltered[nextIdx]);
       } else {
         state.activeItem = state.galleryItems[0] || null;
-        if (state.activeItem) {
-          openSingleItemPreview(state.activeItem);
-        } else {
-          if (dom.previewLiveVideo) dom.previewLiveVideo.pause();
-          releaseActiveVideoUrl();
-          if (dom.previewModal) dom.previewModal.classList.add('hidden');
-        }
+        switchGalleryScreen('browser');
       }
     }
 
@@ -993,14 +967,7 @@
 
     refreshGalleryCountersAndThumb();
     renderGalleryGrid();
-
-    if (hasSplitGalleryLayout()) {
-      switchGalleryScreen('browser');
-    } else {
-      if (dom.previewLiveVideo) dom.previewLiveVideo.pause();
-      releaseActiveVideoUrl();
-      if (dom.previewModal) dom.previewModal.classList.add('hidden');
-    }
+    switchGalleryScreen('browser');
 
     try {
       const db = await openGalleryDbWithTimeout();
@@ -4589,7 +4556,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Galeri Lokal (Kompatibel Penuh untuk Layout Klasik Maupun iOS Photos)
+  // 7. Galeri Lokal ala iOS Photos (Disinkronkan Penuh dengan index.html)
   // --------------------------------------------------------------------------
   function releaseActiveVideoUrl() {
     if (state.activeVideoObjectUrl) {
@@ -4623,8 +4590,8 @@
     if (f === 'live') {
       return state.galleryItems.filter((it) => it.isMotion || it.badgeText === 'LIVE');
     }
-    if (f === 'portrait') {
-      return state.galleryItems.filter((it) => it.badgeText === 'PT');
+    if (f === 'photo') {
+      return state.galleryItems.filter((it) => !it.isMotion && !it.isPureVideo && it.badgeText !== 'LIVE' && it.badgeText !== 'VID');
     }
     if (f === 'video') {
       return state.galleryItems.filter((it) => it.isPureVideo || it.badgeText === 'VID');
@@ -4633,10 +4600,10 @@
   }
 
   function switchGalleryScreen(screen) {
-    if (!hasSplitGalleryLayout()) return;
+    if (!dom.galleryBrowserView || !dom.galleryViewerView) return;
     const isViewer = screen === 'viewer' && Boolean(state.activeItem);
-    dom.galBrowserView.classList.toggle('hidden', isViewer);
-    dom.galViewerView.classList.toggle('hidden', !isViewer);
+    dom.galleryBrowserView.classList.toggle('hidden', isViewer);
+    dom.galleryViewerView.classList.toggle('hidden', !isViewer);
 
     if (!isViewer) {
       if (dom.previewLiveVideo) dom.previewLiveVideo.pause();
@@ -4650,9 +4617,9 @@
     if (!state.gallerySelectMode) {
       state.selectedIds.clear();
     }
-    if (dom.btnGalSelectToggle) {
-      dom.btnGalSelectToggle.textContent = state.gallerySelectMode ? 'Selesai' : 'Pilih';
-      dom.btnGalSelectToggle.classList.toggle('active', state.gallerySelectMode);
+    if (dom.btnSelectMode) {
+      dom.btnSelectMode.textContent = state.gallerySelectMode ? 'Selesai' : 'Pilih';
+      dom.btnSelectMode.classList.toggle('active', state.gallerySelectMode);
     }
     updateGallerySelectionBar();
   }
@@ -4662,10 +4629,10 @@
     const count = state.selectedIds.size;
     dom.galSelectionBar.classList.toggle('hidden', !state.gallerySelectMode);
     if (dom.galSelectedCountText) {
-      dom.galSelectedCountText.textContent = count > 0 ? `${count} item dipilih` : 'Pilih foto atau video';
+      dom.galSelectedCountText.textContent = `${count} Dipilih`;
     }
-    if (dom.btnGalDownloadSelected) dom.btnGalDownloadSelected.disabled = count === 0;
-    if (dom.btnGalDeleteSelected) dom.btnGalDeleteSelected.disabled = count === 0;
+    if (dom.btnBatchDownload) dom.btnBatchDownload.disabled = count === 0;
+    if (dom.btnBatchDelete) dom.btnBatchDelete.disabled = count === 0;
   }
 
   function toggleItemSelection(id) {
@@ -4691,16 +4658,16 @@
   function renderGalleryGrid() {
     if (!dom.galleryGridContainer) return;
     const allItems = state.galleryItems;
-    const visibleItems = hasSplitGalleryLayout() ? getFilteredGalleryItems() : allItems;
+    const visibleItems = getFilteredGalleryItems();
 
     const totalBytes = allItems.reduce((acc, it) => acc + (it.fileSize || (it.blob ? it.blob.size : 0)), 0);
     const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
     if (dom.galleryStorageInfo) {
-      dom.galleryStorageInfo.textContent = `${allItems.length} Item • ${totalMb} MB`;
+      dom.galleryStorageInfo.textContent = `${allItems.length} item • ${totalMb} MB`;
     }
 
-    if (dom.btnGalSelectToggle) {
-      dom.btnGalSelectToggle.classList.toggle('hidden', visibleItems.length === 0);
+    if (dom.btnSelectMode) {
+      dom.btnSelectMode.classList.toggle('hidden', visibleItems.length === 0);
     }
     if (dom.btnClearAllGallery) {
       dom.btnClearAllGallery.classList.toggle('hidden', allItems.length === 0 || state.gallerySelectMode);
@@ -4716,8 +4683,7 @@
     for (const item of visibleItems) {
       const tile = document.createElement('div');
       const isSelected = state.selectedIds.has(item.id);
-      const isActiveClassic = !hasSplitGalleryLayout() && state.activeItem && state.activeItem.id === item.id;
-      tile.className = `gal-tile${isSelected ? ' selected' : ''}${isActiveClassic ? ' active' : ''}`;
+      tile.className = `gal-tile${isSelected ? ' selected' : ''}`;
 
       const img = document.createElement('img');
       img.src = item.compactThumbUrl || item.thumbDataUrl;
@@ -4813,14 +4779,14 @@
     state.activeItem = item;
     releaseActiveVideoUrl();
 
-    const visibleItems = hasSplitGalleryLayout() ? getFilteredGalleryItems() : state.galleryItems;
+    const visibleItems = getFilteredGalleryItems();
     const posIdx = visibleItems.findIndex((it) => it.id === item.id);
 
-    if (dom.galViewerDate) {
-      dom.galViewerDate.textContent = formatGalleryTimestamp(item.createdAt);
+    if (dom.viewerDateTitle) {
+      dom.viewerDateTitle.textContent = formatGalleryTimestamp(item.createdAt);
     }
-    if (dom.galViewerCounter) {
-      dom.galViewerCounter.textContent =
+    if (dom.viewerIndexCounter) {
+      dom.viewerIndexCounter.textContent =
         posIdx >= 0 ? `${posIdx + 1} dari ${visibleItems.length}` : `${visibleItems.length} item`;
     }
 
@@ -4841,7 +4807,7 @@
       if (item.isPureVideo && item.mp4Blob) {
         state.activeVideoObjectUrl = URL.createObjectURL(item.mp4Blob);
         if (dom.btnPlayLivePreview) dom.btnPlayLivePreview.classList.add('hidden');
-        if (dom.previewHintText) dom.previewHintText.classList.add('hidden');
+        if (dom.galLiveHintToast) dom.galLiveHintToast.classList.add('hidden');
         dom.previewLiveVideo.src = state.activeVideoObjectUrl;
         dom.previewLiveVideo.muted = false;
         dom.previewLiveVideo.loop = true;
@@ -4853,26 +4819,22 @@
       } else if (item.isMotion && item.mp4Blob) {
         state.activeVideoObjectUrl = URL.createObjectURL(item.mp4Blob);
         if (dom.btnPlayLivePreview) dom.btnPlayLivePreview.classList.remove('hidden');
-        if (dom.previewHintText) dom.previewHintText.classList.remove('hidden');
+        if (dom.galLiveHintToast) dom.galLiveHintToast.classList.remove('hidden');
         dom.previewLiveVideo.src = state.activeVideoObjectUrl;
         dom.previewLiveVideo.muted = true;
         dom.previewLiveVideo.classList.remove('playing');
         playLiveClipOnce();
       } else {
         if (dom.btnPlayLivePreview) dom.btnPlayLivePreview.classList.add('hidden');
-        if (dom.previewHintText) dom.previewHintText.classList.add('hidden');
+        if (dom.galLiveHintToast) dom.galLiveHintToast.classList.add('hidden');
         dom.previewLiveVideo.removeAttribute('src');
         dom.previewLiveVideo.classList.remove('playing');
       }
     }
 
-    if (hasSplitGalleryLayout()) {
-      renderViewerFilmstrip(visibleItems, item.id);
-      switchGalleryScreen('viewer');
-    } else {
-      renderGalleryGrid();
-    }
-    if (dom.previewModal) dom.previewModal.classList.remove('hidden');
+    renderViewerFilmstrip(visibleItems, item.id);
+    switchGalleryScreen('viewer');
+    if (dom.galleryModal) dom.galleryModal.classList.remove('hidden');
   }
 
   function revealVideoOnlyWhenFrameReady(vid) {
@@ -4951,7 +4913,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 8. Event Listeners (Semua dengan Null-Safe Guard)
+  // 8. Event Listeners
   // --------------------------------------------------------------------------
   function bindEvents() {
     window.addEventListener('myjepret-mediapipe-ready', () => {
@@ -5456,39 +5418,25 @@
       });
     }
 
-    // --- Event Galeri Lokal (Aman untuk kedua layout) ---
+    // --- Event Galeri Lokal (Cocok dengan ID di index.html) ---
     if (dom.btnLastPhoto) {
       dom.btnLastPhoto.addEventListener('click', () => {
         if (state.isRecordingVideo) return;
         triggerHaptic(10);
-        if (hasSplitGalleryLayout()) {
-          setGallerySelectMode(false);
-          setGalleryCategoryFilter('all');
-          switchGalleryScreen('browser');
-          if (dom.previewModal) dom.previewModal.classList.remove('hidden');
-        } else {
-          renderGalleryGrid();
-          if (state.galleryItems.length > 0) {
-            openSingleItemPreview(state.activeItem || state.galleryItems[0]);
-          } else {
-            if (dom.previewFileName) dom.previewFileName.textContent = 'Galeri MyJepret';
-            if (dom.previewLiveBadge) dom.previewLiveBadge.classList.add('hidden');
-            if (dom.btnPlayLivePreview) dom.btnPlayLivePreview.classList.add('hidden');
-            if (dom.previewHintText) dom.previewHintText.classList.add('hidden');
-            if (dom.previewMetaInfo) dom.previewMetaInfo.textContent = 'Belum ada hasil jepretan tersimpan.';
-            if (dom.previewModal) dom.previewModal.classList.remove('hidden');
-          }
-        }
+        setGallerySelectMode(false);
+        setGalleryCategoryFilter('all');
+        switchGalleryScreen('browser');
+        if (dom.galleryModal) dom.galleryModal.classList.remove('hidden');
       });
     }
 
-    if (dom.btnClosePreview) {
-      dom.btnClosePreview.addEventListener('click', () => {
+    if (dom.btnCloseGallery) {
+      dom.btnCloseGallery.addEventListener('click', () => {
         triggerHaptic(8);
         if (dom.previewLiveVideo) dom.previewLiveVideo.pause();
         releaseActiveVideoUrl();
         setGallerySelectMode(false);
-        if (dom.previewModal) dom.previewModal.classList.add('hidden');
+        if (dom.galleryModal) dom.galleryModal.classList.add('hidden');
       });
     }
 
@@ -5499,8 +5447,8 @@
       });
     }
 
-    if (dom.btnGalSelectToggle) {
-      dom.btnGalSelectToggle.addEventListener('click', () => {
+    if (dom.btnSelectMode) {
+      dom.btnSelectMode.addEventListener('click', () => {
         triggerHaptic(10);
         setGallerySelectMode(!state.gallerySelectMode);
         renderGalleryGrid();
@@ -5517,12 +5465,12 @@
       });
     });
 
-    if (dom.btnGalDownloadSelected) {
-      dom.btnGalDownloadSelected.addEventListener('click', downloadSelectedGalleryItems);
+    if (dom.btnBatchDownload) {
+      dom.btnBatchDownload.addEventListener('click', downloadSelectedGalleryItems);
     }
 
-    if (dom.btnGalDeleteSelected) {
-      dom.btnGalDeleteSelected.addEventListener('click', () => {
+    if (dom.btnBatchDelete) {
+      dom.btnBatchDelete.addEventListener('click', () => {
         const ids = Array.from(state.selectedIds);
         if (ids.length === 0) return;
         if (confirm(`Hapus ${ids.length} item terpilih dari galeri MyJepret?`)) {
@@ -5532,8 +5480,8 @@
       });
     }
 
-    if (dom.btnToggleInfoSheet && dom.galInfoSheet) {
-      dom.btnToggleInfoSheet.addEventListener('click', (e) => {
+    if (dom.btnToggleMediaInfo && dom.galInfoSheet) {
+      dom.btnToggleMediaInfo.addEventListener('click', (e) => {
         e.stopPropagation();
         triggerHaptic(8);
         dom.galInfoSheet.classList.toggle('hidden');
@@ -5562,7 +5510,7 @@
         const dx = e.changedTouches[0].clientX - viewerTouchStartX;
         const dy = e.changedTouches[0].clientY - viewerTouchStartY;
 
-        if (hasSplitGalleryLayout() && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
           if (dx < 0) navigateViewerRelative(1);
           else navigateViewerRelative(-1);
           return;
