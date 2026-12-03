@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 8 Reaksi Gestur (Laser Volumetrik iOS) + 7 Filter + Auto-Save Config
+   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 8 Reaksi Gestur (Laser Lebar iOS) + 7 Filter + Auto-Save Config
    ========================================================================== */
 
 (() => {
@@ -39,18 +39,18 @@
 
   // Spektrum warna laser iOS asli: Ungu/Magenta bawah -> Merah -> Oranye -> Kuning -> Hijau Lime -> Hijau Neon -> Padam
   const IOS_LASER_PALETTE_STOPS = [
-    { t: 0.00, rgb: [224, 58, 255], haze: [188, 38, 232], intensity: 0.42 },
+    { t: 0.00, rgb: [224, 58, 255], haze: [188, 38, 232], intensity: 0.48 },
     { t: 0.14, rgb: [255, 24, 56],  haze: [248, 20, 52],  intensity: 1.00 },
     { t: 0.36, rgb: [255, 104, 18], haze: [242, 92, 16],  intensity: 1.00 },
     { t: 0.56, rgb: [255, 214, 22], haze: [235, 194, 18], intensity: 1.00 },
     { t: 0.74, rgb: [182, 255, 32], haze: [162, 232, 26], intensity: 0.98 },
-    { t: 0.90, rgb: [48, 255, 52],  haze: [38, 222, 42],  intensity: 0.90 },
+    { t: 0.90, rgb: [48, 255, 52],  haze: [38, 222, 42],  intensity: 0.92 },
     { t: 1.00, rgb: [30, 205, 42],  haze: [22, 175, 32],  intensity: 0.00 }
   ];
 
   const VALID_FLASH_MODES = ['off', 'auto', 'on'];
   const VALID_RATIOS = ['3:4', '1:1', '9:16'];
-  const VALID_TIMERS = [0, 2, 5, 10];
+  const VALID_TIMERS = [0, 2, 3, 5, 10];
   const VALID_CAMERA_MODES = ['portrait', 'photo', 'video'];
 
   const FLASH_ICONS = {
@@ -289,8 +289,8 @@
     laserShowStartTs: 0,
     laserShowDurationMs: 3200,
     laserDimLevel: 0,
-    laserOriginNorm: { x: 0.5, y: 0.72 },
-    subjectCenterNorm: { x: 0.5, y: 0.62 },
+    laserOriginNorm: { x: 0.5, y: 0.78 },
+    subjectCenterNorm: { x: 0.5, y: 0.65 },
 
     stormHoldUntil: 0,
     stormClouds: [],
@@ -403,7 +403,6 @@
       const contrast = (1 + Math.abs(state.exposureBias) * 0.05).toFixed(3);
       parts.push(`brightness(${brightness}) contrast(${contrast})`);
     }
-    // Saat reaksi laser aktif, ruangan & subjek diredupkan dramatis seperti di video iOS
     if (state.reactionsEnabled && state.laserDimLevel > 0.01) {
       const dimBright = (1 - state.laserDimLevel * 0.48).toFixed(3);
       const dimContrast = (1 + state.laserDimLevel * 0.14).toFixed(3);
@@ -1552,13 +1551,12 @@
         return false;
       }
 
-      // Simpan titik pusat badan subjek (sumber pancaran kipas laser dari belakang tubuh)
       const normCenterX = sumX / (solidPersonPixels * mw);
       const normCenterY = sumY / (solidPersonPixels * mh);
       const dispCenter = mapVideoNormToDisplayNorm(normCenterX, normCenterY);
       state.subjectCenterNorm = {
         x: dispCenter.x,
-        y: Math.min(0.84, Math.max(0.45, dispCenter.y + 0.14))
+        y: Math.min(0.88, Math.max(0.48, dispCenter.y + 0.16))
       };
 
       segMaskCtx.putImageData(segImageDataCache, 0, 0);
@@ -1985,7 +1983,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0G. Mesin 8 Reaksi Gestur Tangan Real-Time Ala iOS (Laser Volumetrik iOS)
+  // 0G. Mesin 8 Reaksi Gestur Tangan Real-Time Ala iOS (Laser Volumetrik Lebar)
   // --------------------------------------------------------------------------
   async function ensureGestureRecognizerLoaded() {
     if (state.gestureRecognizerReady && state.gestureRecognizer) return true;
@@ -2276,12 +2274,12 @@
       const midY = (handAnchors[0].y + handAnchors[1].y) * 0.5;
       state.laserOriginNorm = {
         x: Math.max(0.32, Math.min(0.68, midX)),
-        y: Math.max(0.56, Math.min(0.84, midY + 0.14))
+        y: Math.max(0.62, Math.min(0.88, midY + 0.18))
       };
     } else {
       state.laserOriginNorm = {
         x: state.subjectCenterNorm.x,
-        y: Math.max(0.58, Math.min(0.84, state.subjectCenterNorm.y + 0.12))
+        y: Math.max(0.64, Math.min(0.88, state.subjectCenterNorm.y + 0.16))
       };
     }
   }
@@ -2456,7 +2454,7 @@
 
     if (state.laserShowActive && state.hasValidPersonMask) {
       state.laserOriginNorm.x += (state.subjectCenterNorm.x - state.laserOriginNorm.x) * Math.min(1, dt * 3.0);
-      state.laserOriginNorm.y += (Math.max(0.58, Math.min(0.84, state.subjectCenterNorm.y + 0.10)) - state.laserOriginNorm.y) * Math.min(1, dt * 3.0);
+      state.laserOriginNorm.y += (Math.max(0.64, Math.min(0.88, state.subjectCenterNorm.y + 0.14)) - state.laserOriginNorm.y) * Math.min(1, dt * 3.0);
     }
 
     // 2. Awan mendung & hujan deras (👎👎)
@@ -2587,23 +2585,22 @@
     return { rgb: last.rgb, haze: last.haze, intensity: last.intensity };
   }
 
-  // Gambar seberkas sinar laser lurus volumetrik yang memancar keluar dari balik tubuh (tanpa garis tertutup)
-  function drawVolumetricLaserRay(ctx, ox, oy, angleRad, lengthPx, rgb, intensity, coreWidthPx) {
+  // Gambar berkas sinar laser volumetrik lebar yang menyebar luas keluar bingkai
+  function drawVolumetricLaserRay(ctx, ox, oy, angleRad, lengthPx, rgb, intensity, coreWidthPx, spreadRad = 0.11) {
     if (intensity <= 0.01) return;
     const [r, g, b] = rgb;
     const ex = ox + Math.cos(angleRad) * lengthPx;
     const ey = oy + Math.sin(angleRad) * lengthPx;
 
-    // 1. Kerucut sinar cahaya tipis (volumetric light fan)
-    const spreadRad = 0.032;
+    // 1. Kerucut sinar cahaya lebar (wide volumetric light fan)
     const x1 = ox + Math.cos(angleRad - spreadRad) * lengthPx;
     const y1 = oy + Math.sin(angleRad - spreadRad) * lengthPx;
     const x2 = ox + Math.cos(angleRad + spreadRad) * lengthPx;
     const y2 = oy + Math.sin(angleRad + spreadRad) * lengthPx;
 
     const coneGrad = ctx.createLinearGradient(ox, oy, ex, ey);
-    coneGrad.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${(0.28 * intensity).toFixed(3)})`);
-    coneGrad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${(0.14 * intensity).toFixed(3)})`);
+    coneGrad.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${(0.34 * intensity).toFixed(3)})`);
+    coneGrad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${(0.18 * intensity).toFixed(3)})`);
     coneGrad.addColorStop(1.0, `rgba(${r}, ${g}, ${b}, 0)`);
 
     ctx.fillStyle = coneGrad;
@@ -2614,26 +2611,26 @@
     ctx.closePath();
     ctx.fill();
 
-    // 2. Halo neon lembut di sepanjang sinar
+    // 2. Halo neon lebar di sepanjang sinar
     const lineGrad = ctx.createLinearGradient(ox, oy, ex, ey);
-    lineGrad.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${(0.72 * intensity).toFixed(3)})`);
-    lineGrad.addColorStop(0.75, `rgba(${r}, ${g}, ${b}, ${(0.46 * intensity).toFixed(3)})`);
+    lineGrad.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${(0.76 * intensity).toFixed(3)})`);
+    lineGrad.addColorStop(0.75, `rgba(${r}, ${g}, ${b}, ${(0.50 * intensity).toFixed(3)})`);
     lineGrad.addColorStop(1.0, `rgba(${r}, ${g}, ${b}, 0)`);
 
     ctx.strokeStyle = lineGrad;
-    ctx.lineWidth = coreWidthPx * 4.4;
+    ctx.lineWidth = coreWidthPx * 6.5;
     ctx.beginPath();
     ctx.moveTo(ox, oy);
     ctx.lineTo(ex, ey);
     ctx.stroke();
 
-    // 3. Inti laser putih-neon halus (bukan garis kaku tebal)
+    // 3. Inti laser putih-neon halus
     const wr = Math.min(255, Math.round(r + (255 - r) * 0.72));
     const wg = Math.min(255, Math.round(g + (255 - g) * 0.72));
     const wb = Math.min(255, Math.round(b + (255 - b) * 0.72));
     const coreGrad = ctx.createLinearGradient(ox, oy, ex, ey);
     coreGrad.addColorStop(0.0, `rgba(${wr}, ${wg}, ${wb}, ${(0.95 * intensity).toFixed(3)})`);
-    coreGrad.addColorStop(0.80, `rgba(${wr}, ${wg}, ${wb}, ${(0.65 * intensity).toFixed(3)})`);
+    coreGrad.addColorStop(0.82, `rgba(${wr}, ${wg}, ${wb}, ${(0.68 * intensity).toFixed(3)})`);
     coreGrad.addColorStop(1.0, `rgba(${wr}, ${wg}, ${wb}, 0)`);
 
     ctx.strokeStyle = coreGrad;
@@ -2644,7 +2641,7 @@
     ctx.stroke();
   }
 
-  // Efek Laser Volumetrik + Kabut Ruangan iOS (sesuai video referensi 121988.mp4)
+  // Efek Laser Volumetrik Lebar + Kabut Ruangan iOS
   function drawLaserBeamsLayer(ctx, tw, th, now = performance.now()) {
     if (!state.laserShowActive && state.laserDimLevel <= 0.01) return;
 
@@ -2657,30 +2654,27 @@
     const oy = state.laserOriginNorm.y * th;
     const maxDim = Math.max(tw, th);
 
-    // 1. Pendaran Kabut Ruangan & Gumpalan Asap Bergulung yang Tertembus Laser
-    const hazeAlpha = Math.max(state.laserDimLevel * 0.42, pal.intensity * 0.58);
+    // 1. Pendaran Kabut Ruangan Luas & Gumpalan Asap Bergulung
+    const hazeAlpha = Math.max(state.laserDimLevel * 0.46, pal.intensity * 0.64);
     if (hazeAlpha > 0.01) {
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
 
-      // Kabut cahaya ruangan menyebar dari balik tubuh ke langit-langit
-      const roomGlow = ctx.createRadialGradient(ox, oy * 0.75, maxDim * 0.04, ox, th * 0.36, maxDim * 0.92);
-      roomGlow.addColorStop(0.0, `rgba(${hr}, ${hg}, ${hb}, ${(0.64 * hazeAlpha).toFixed(3)})`);
-      roomGlow.addColorStop(0.50, `rgba(${hr}, ${hg}, ${hb}, ${(0.36 * hazeAlpha).toFixed(3)})`);
+      const roomGlow = ctx.createRadialGradient(ox, oy * 0.78, maxDim * 0.05, ox, th * 0.40, maxDim * 1.15);
+      roomGlow.addColorStop(0.0, `rgba(${hr}, ${hg}, ${hb}, ${(0.72 * hazeAlpha).toFixed(3)})`);
+      roomGlow.addColorStop(0.55, `rgba(${hr}, ${hg}, ${hb}, ${(0.42 * hazeAlpha).toFixed(3)})`);
       roomGlow.addColorStop(1.0, `rgba(${hr}, ${hg}, ${hb}, 0)`);
       ctx.fillStyle = roomGlow;
       ctx.fillRect(0, 0, tw, th);
 
-      // Lapisan kabut asap bertekstur yang melayang perlahan (tampak seperti asap terkena lampu panggung/laser)
-      ctx.globalAlpha = Math.min(0.68, hazeAlpha * 0.85);
-      const drift1 = Math.sin(u * Math.PI * 1.6) * tw * 0.08;
-      const drift2 = Math.cos(u * Math.PI * 1.4) * tw * 0.07;
-      ctx.drawImage(laserSmokeTexCanvas, -tw * 0.08 + drift1, -th * 0.04, tw * 1.16, th * 0.78);
-      ctx.drawImage(laserSmokeTexCanvas, -tw * 0.10 - drift2, th * 0.06, tw * 1.20, th * 0.72);
+      ctx.globalAlpha = Math.min(0.72, hazeAlpha * 0.88);
+      const drift1 = Math.sin(u * Math.PI * 1.6) * tw * 0.10;
+      const drift2 = Math.cos(u * Math.PI * 1.4) * tw * 0.09;
+      ctx.drawImage(laserSmokeTexCanvas, -tw * 0.12 + drift1, -th * 0.06, tw * 1.24, th * 0.84);
+      ctx.drawImage(laserSmokeTexCanvas, -tw * 0.14 - drift2, th * 0.04, tw * 1.28, th * 0.78);
 
-      // Tint warna kabut asap
       ctx.globalCompositeOperation = 'source-atop';
-      ctx.globalAlpha = 0.55;
+      ctx.globalAlpha = 0.58;
       ctx.fillStyle = `rgb(${hr}, ${hg}, ${hb})`;
       ctx.fillRect(0, 0, tw, th);
 
@@ -2689,55 +2683,62 @@
 
     if (pal.intensity <= 0.02) return;
 
-    // 2. Kipas Berkas Sinar Laser Volumetrik Memancar Keluar Bingkai (tidak tertutup/tidak membentuk poligon)
+    // 2. Kipas Berkas Sinar Laser Volumetrik Lebar Memenuhi Kiri-Kanan Layar
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
 
-    const rayLen = maxDim * 1.25;
-    const coreW = Math.max(1.8, tw * 0.0042);
+    const rayLen = maxDim * 1.45;
+    const coreW = Math.max(2.2, tw * 0.0052);
 
-    // Fase awal 00:00.500: sapuan horizontal ungu/magenta lembut di belakang bahu
+    // Fase awal: sapuan horizontal ungu/magenta lebar menyentuh tepi kiri & kanan
     if (u < 0.14) {
-      const preAlpha = (u / 0.14) * 0.75;
-      drawVolumetricLaserRay(ctx, ox, oy * 0.90, -Math.PI * 0.96, rayLen, pal.rgb, preAlpha, coreW);
-      drawVolumetricLaserRay(ctx, ox, oy * 0.90, -Math.PI * 0.04, rayLen, pal.rgb, preAlpha, coreW);
+      const preAlpha = (u / 0.14) * 0.85;
+      drawVolumetricLaserRay(ctx, ox, oy * 0.90, -Math.PI * 0.98, rayLen, pal.rgb, preAlpha, coreW * 1.1, 0.14);
+      drawVolumetricLaserRay(ctx, ox, oy * 0.90, -Math.PI * 0.02, rayLen, pal.rgb, preAlpha, coreW * 1.1, 0.14);
       ctx.restore();
       return;
     }
 
-    // Fase utama: kipas laser simetris menyapu dari melebar ke samping menuju ke atas melewati kepala
+    // Fase utama: kipas laser terbuka sangat lebar dari sisi tepi layar (-175° & -5°) menyapu ke atas
     const sweep = Math.min(1, (u - 0.14) / 0.86);
-    const wave = Math.sin(sweep * Math.PI * 3.0) * 0.045;
+    const wave = Math.sin(sweep * Math.PI * 3.0) * 0.055;
 
-    // Sudut berkas utama kiri & kanan menyapu dari samping (-162° / -18°) naik mendekati atas (-96° / -84°)
-    const outerLeftAngle = -Math.PI * (0.90 - sweep * 0.36) + wave;
-    const outerRightAngle = -Math.PI * (0.10 + sweep * 0.36) - wave;
+    // Sepasang sayap luar sangat lebar (menyapu sampai sisi samping bawah-tengah ruangan)
+    const wideWingLeft = -Math.PI * (0.97 - sweep * 0.24) + wave;
+    const wideWingRight = -Math.PI * (0.03 + sweep * 0.24) - wave;
 
-    // Berkas dalam menyapu lebih cepat ke atas melewati kepala
-    const innerLeftAngle = -Math.PI * (0.76 - sweep * 0.25) - wave * 0.8;
-    const innerRightAngle = -Math.PI * (0.24 + sweep * 0.25) + wave * 0.8;
+    // Sepasang berkas utama lebar
+    const outerLeftAngle = -Math.PI * (0.88 - sweep * 0.30) + wave * 0.8;
+    const outerRightAngle = -Math.PI * (0.12 + sweep * 0.30) - wave * 0.8;
 
-    // Sinar aksen kipas tambahan (membentuk kipas sinar laser konser/iOS)
-    const accentLeftAngle = -Math.PI * (0.83 - sweep * 0.31) + wave * 1.2;
-    const accentRightAngle = -Math.PI * (0.17 + sweep * 0.31) - wave * 1.2;
+    // Sepasang berkas aksen kipas tengah-atas
+    const innerLeftAngle = -Math.PI * (0.74 - sweep * 0.21) - wave * 0.9;
+    const innerRightAngle = -Math.PI * (0.26 + sweep * 0.21) + wave * 0.9;
 
-    drawVolumetricLaserRay(ctx, ox, oy, outerLeftAngle, rayLen, pal.rgb, pal.intensity, coreW * 1.15);
-    drawVolumetricLaserRay(ctx, ox, oy, outerRightAngle, rayLen, pal.rgb, pal.intensity, coreW * 1.15);
+    // Sepasang sinar tipis pengisi kipas
+    const fillLeftAngle = -Math.PI * (0.81 - sweep * 0.26) + wave * 1.1;
+    const fillRightAngle = -Math.PI * (0.19 + sweep * 0.26) - wave * 1.1;
 
-    drawVolumetricLaserRay(ctx, ox, oy, innerLeftAngle, rayLen, pal.rgb, pal.intensity * 0.88, coreW * 0.92);
-    drawVolumetricLaserRay(ctx, ox, oy, innerRightAngle, rayLen, pal.rgb, pal.intensity * 0.88, coreW * 0.92);
+    drawVolumetricLaserRay(ctx, ox, oy, wideWingLeft, rayLen, pal.rgb, pal.intensity * 0.92, coreW * 1.15, 0.14);
+    drawVolumetricLaserRay(ctx, ox, oy, wideWingRight, rayLen, pal.rgb, pal.intensity * 0.92, coreW * 1.15, 0.14);
 
-    drawVolumetricLaserRay(ctx, ox, oy, accentLeftAngle, rayLen, pal.rgb, pal.intensity * 0.62, coreW * 0.72);
-    drawVolumetricLaserRay(ctx, ox, oy, accentRightAngle, rayLen, pal.rgb, pal.intensity * 0.62, coreW * 0.72);
+    drawVolumetricLaserRay(ctx, ox, oy, outerLeftAngle, rayLen, pal.rgb, pal.intensity, coreW * 1.25, 0.12);
+    drawVolumetricLaserRay(ctx, ox, oy, outerRightAngle, rayLen, pal.rgb, pal.intensity, coreW * 1.25, 0.12);
 
-    // Pendaran sumber laser di balik punggung
-    const sourceGlow = ctx.createRadialGradient(ox, oy, 2, ox, oy, tw * 0.28);
-    sourceGlow.addColorStop(0, `rgba(${pal.rgb[0]}, ${pal.rgb[1]}, ${pal.rgb[2]}, ${(0.65 * pal.intensity).toFixed(3)})`);
+    drawVolumetricLaserRay(ctx, ox, oy, innerLeftAngle, rayLen, pal.rgb, pal.intensity * 0.90, coreW * 0.95, 0.09);
+    drawVolumetricLaserRay(ctx, ox, oy, innerRightAngle, rayLen, pal.rgb, pal.intensity * 0.90, coreW * 0.95, 0.09);
+
+    drawVolumetricLaserRay(ctx, ox, oy, fillLeftAngle, rayLen, pal.rgb, pal.intensity * 0.68, coreW * 0.78, 0.10);
+    drawVolumetricLaserRay(ctx, ox, oy, fillRightAngle, rayLen, pal.rgb, pal.intensity * 0.68, coreW * 0.78, 0.10);
+
+    // Pendaran sumber laser lebar di balik punggung
+    const sourceGlow = ctx.createRadialGradient(ox, oy, 2, ox, oy, tw * 0.36);
+    sourceGlow.addColorStop(0, `rgba(${pal.rgb[0]}, ${pal.rgb[1]}, ${pal.rgb[2]}, ${(0.72 * pal.intensity).toFixed(3)})`);
     sourceGlow.addColorStop(1, `rgba(${pal.rgb[0]}, ${pal.rgb[1]}, ${pal.rgb[2]}, 0)`);
     ctx.fillStyle = sourceGlow;
     ctx.beginPath();
-    ctx.arc(ox, oy, tw * 0.28, 0, Math.PI * 2);
+    ctx.arc(ox, oy, tw * 0.36, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();
@@ -2933,7 +2934,7 @@
       state.fireworkRockets.length > 0 ||
       state.reactionParticles.some((p) => p.kind === 'firework');
 
-    // A. Lapisan Belakang Subjek (Laser Volumetrik iOS, Awan Mendung, Kembang Api)
+    // A. Lapisan Belakang Subjek (Laser Volumetrik Lebar iOS, Awan Mendung, Kembang Api)
     if (hasBackLayer) {
       if (reactionBackLayerCanvas.width !== tw || reactionBackLayerCanvas.height !== th) {
         reactionBackLayerCanvas.width = tw;
@@ -3465,7 +3466,7 @@
   }
 
   function setTimerSecondsUI(seconds, { persist = true } = {}) {
-    const rawVal = Number(seconds) || 0;
+    const rawVal = parseInt(String(seconds), 10) || 0;
     const val = VALID_TIMERS.includes(rawVal) ? rawVal : 0;
     state.timerSeconds = val;
     if (dom.btnTimer) {
@@ -3480,7 +3481,8 @@
     }
 
     dom.timerOptBtns.forEach((btn) => {
-      btn.classList.toggle('active', Number(btn.dataset.timerVal) === val);
+      const btnSec = parseInt(String(btn.dataset.timerVal ?? btn.dataset.timer ?? btn.textContent), 10) || 0;
+      btn.classList.toggle('active', btnSec === val);
     });
     if (persist) saveCameraSettings();
   }
@@ -3499,6 +3501,7 @@
     state.isCountdownRunning = false;
     if (dom.countdownOverlay) {
       dom.countdownOverlay.classList.add('hidden');
+      dom.countdownOverlay.style.display = 'none';
       dom.countdownOverlay.setAttribute('aria-hidden', 'true');
     }
     if (dom.btnShutter) {
@@ -3507,15 +3510,24 @@
   }
 
   function startCountdownBeforeCapture(seconds) {
+    const totalSec = parseInt(String(seconds), 10) || 0;
+    if (totalSec <= 0) {
+      handlePhotoOrPortraitCapture();
+      return;
+    }
     if (state.isCountdownRunning || state.isCapturing) return;
+
     state.isCountdownRunning = true;
     if (dom.btnShutter) dom.btnShutter.classList.add('counting');
+
     if (dom.countdownOverlay) {
       dom.countdownOverlay.classList.remove('hidden');
+      dom.countdownOverlay.style.display = 'flex';
+      dom.countdownOverlay.style.zIndex = '45';
       dom.countdownOverlay.setAttribute('aria-hidden', 'false');
     }
 
-    let remaining = seconds;
+    let remaining = totalSec;
     const stepCountdown = () => {
       if (!state.isCountdownRunning) return;
 
@@ -4979,15 +4991,18 @@
       });
     }
 
-    dom.timerOptBtns.forEach((btn) => {
-      btn.addEventListener('click', (e) => {
+    // Delegasi klik pada timerPickerTray agar pasti terbaca walau elemen anak (span/svg) yang diklik
+    if (dom.timerPickerTray) {
+      dom.timerPickerTray.addEventListener('click', (e) => {
         e.stopPropagation();
-        const chosenSec = Number(btn.dataset.timerVal) || 0;
+        const btn = e.target.closest('.timer-opt-btn');
+        if (!btn) return;
+        const chosenSec = parseInt(String(btn.dataset.timerVal ?? btn.dataset.timer ?? btn.textContent), 10) || 0;
         triggerHaptic(12);
         setTimerSecondsUI(chosenSec);
         closeTimerPicker();
       });
-    });
+    }
 
     document.addEventListener('click', (e) => {
       if (!dom.flashPickerTray.classList.contains('hidden')) {
@@ -5001,7 +5016,7 @@
         }
       }
       if (dom.timerPickerTray && !dom.timerPickerTray.classList.contains('hidden')) {
-        if (!dom.timerPickerTray.contains(e.target) && e.target !== dom.btnTimer) {
+        if (!dom.timerPickerTray.contains(e.target) && !dom.btnTimer.contains(e.target)) {
           closeTimerPicker();
         }
       }
