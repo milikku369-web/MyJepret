@@ -1,5 +1,6 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 8 Reaksi Gestur (Laser Lebar iOS) + 7 Filter + Galeri iOS Photos
+   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting
+   + 8 Reaksi Gestur (Laser Lebar iOS) + 7 Filter + Galeri Ala iOS Photos
    ========================================================================== */
 
 (() => {
@@ -156,7 +157,7 @@
     toggleShutterSound: document.getElementById('toggleShutterSound'),
     toggleGrid: document.getElementById('toggleGrid'),
 
-    // Elemen Galeri Ala iOS Photos
+    // Elemen Modal Galeri Ala iOS Photos
     previewModal: document.getElementById('previewModal'),
     singlePreviewPane: document.getElementById('singlePreviewPane'),
     btnOpenGallerySheet: document.getElementById('btnOpenGallerySheet'),
@@ -166,10 +167,10 @@
     btnClosePreview: document.getElementById('btnClosePreview'),
 
     previewMediaBox: document.getElementById('previewMediaBox'),
-    previewStillImg: document.getElementById('previewStillImg'),
-    previewLiveVideo: document.getElementById('previewLiveVideo'),
     previewLiveBadge: document.getElementById('previewLiveBadge'),
     previewLiveText: document.getElementById('previewLiveText'),
+    previewStillImg: document.getElementById('previewStillImg'),
+    previewLiveVideo: document.getElementById('previewLiveVideo'),
 
     previewHintText: document.getElementById('previewHintText'),
     iosFilmstripBar: document.getElementById('iosFilmstripBar'),
@@ -190,7 +191,7 @@
     galleryStorageInfo: document.getElementById('galleryStorageInfo'),
     btnClearAllGallery: document.getElementById('btnClearAllGallery'),
     btnCloseGallerySheet: document.getElementById('btnCloseGallerySheet'),
-    iosFilterPills: Array.from(document.querySelectorAll('.ios-filter-pill')),
+    galleryFilterPills: Array.from(document.querySelectorAll('.ios-filter-pill')),
     galleryEmptyState: document.getElementById('galleryEmptyState'),
     galleryGridContainer: document.getElementById('galleryGridContainer'),
 
@@ -337,7 +338,7 @@
     liveEnabled: false,
     aspectRatio: '3:4',
 
-    // Pengaturan Kamera (Umpan balik getar default OFF)
+    // Pengaturan Kamera (Umpan balik getaran default OFF)
     settings: {
       mirrorSelfie: true,
       haptic: false,
@@ -457,7 +458,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0B. Sistem Simpan Konfigurasi Lengkap (Reaksi, Live Photo, Rasio, Filter, dll.)
+  // 0B. Sistem Simpan Konfigurasi Lengkap
   // --------------------------------------------------------------------------
   function applyAspectRatioUI(ratio, { persist = true } = {}) {
     const validRatio = VALID_RATIOS.includes(ratio) ? ratio : '3:4';
@@ -766,12 +767,12 @@
       dom.singlePreviewPane &&
       !dom.singlePreviewPane.classList.contains('hidden') &&
       state.activeItem &&
-      state.activeItem.id === updatedRecord.id &&
-      updatedRecord.isMotion &&
-      updatedRecord.mp4Blob &&
-      !state.activeVideoObjectUrl
+      state.activeItem.id === updatedRecord.id
     ) {
-      openSingleItemPreview(updatedRecord);
+      renderFilmstripBar();
+      if (updatedRecord.isMotion && updatedRecord.mp4Blob && !state.activeVideoObjectUrl) {
+        openSingleItemPreview(updatedRecord);
+      }
     }
   }
 
@@ -902,6 +903,7 @@
   }
 
   async function deleteMediaFromLocalGallery(id) {
+    const deletedIndex = state.galleryItems.findIndex((item) => item.id === id);
     state.galleryItems = state.galleryItems.filter((item) => item.id !== id);
     persistMetadataToLocalStorage();
     refreshGalleryCountersAndThumb();
@@ -909,11 +911,14 @@
 
     if (state.activeItem && state.activeItem.id === id) {
       if (state.galleryItems.length > 0) {
-        openSingleItemPreview(state.galleryItems[0]);
+        const nextIdx = Math.min(Math.max(0, deletedIndex), state.galleryItems.length - 1);
+        openSingleItemPreview(state.galleryItems[nextIdx]);
       } else {
         state.activeItem = null;
         switchPreviewTab('gallery');
       }
+    } else if (state.activeItem) {
+      renderFilmstripBar();
     }
 
     try {
@@ -1714,7 +1719,6 @@
     ctx.restore();
   }
 
-  // Pratinjau Real-Time Tajam Native untuk Semua 6 Efek Portrait Lighting + Filter Warna
   function renderPortraitPreviewOverlay(targetCanvas, targetCtx) {
     const tw = targetCanvas.width;
     const th = targetCanvas.height;
@@ -1796,7 +1800,6 @@
     return true;
   }
 
-  // Hasil Jepretan Full HD (Tajam di subjek, bokeh Gaussian halus di latar belakang)
   function renderPortraitBokehToCanvas(targetCanvas, targetCtx, { includeVignette = true } = {}) {
     const tw = targetCanvas.width;
     const th = targetCanvas.height;
@@ -2170,7 +2173,6 @@
     };
   }
 
-  // Generator Partikel & Efek untuk 8 Reaksi Gestur
   function spawnBalloonsEffect() {
     const colors = ['#ff3b30', '#ff9500', '#ffcc0a', '#34c759', '#007aff', '#af52de', '#ff2d55'];
     for (let i = 0; i < 14; i++) {
@@ -2456,7 +2458,6 @@
   }
 
   function stepReactionPhysics(dt, now) {
-    // 1. Siklus Pertunjukan Laser iOS
     let targetDim = 0.0;
     if (state.laserShowActive) {
       const elapsed = now - state.laserShowStartTs;
@@ -2485,7 +2486,6 @@
       state.laserOriginNorm.y += (Math.max(0.64, Math.min(0.88, state.subjectCenterNorm.y + 0.14)) - state.laserOriginNorm.y) * Math.min(1, dt * 3.0);
     }
 
-    // 2. Awan mendung & hujan deras (👎👎)
     const stormActive = now < state.stormHoldUntil;
     if (stormActive) {
       for (let i = 0; i < 6; i++) {
@@ -2515,7 +2515,6 @@
       if (r.y > 1.08) state.rainDrops.splice(i, 1);
     }
 
-    // 3. Roket & ledakan kembang api (👍👍)
     for (let i = state.fireworkRockets.length - 1; i >= 0; i--) {
       const rk = state.fireworkRockets[i];
       if (rk.delay > 0) {
@@ -2543,7 +2542,6 @@
       }
     }
 
-    // 4. Partikel aktif (Balon, Konfeti, Hati 3D, Kembang Api)
     for (let i = state.reactionParticles.length - 1; i >= 0; i--) {
       const p = state.reactionParticles[i];
       p.life += dt;
@@ -2577,7 +2575,6 @@
       }
     }
 
-    // 5. Gelembung pikiran jempol (👍 / 👎)
     for (let i = state.reactionBubbles.length - 1; i >= 0; i--) {
       const b = state.reactionBubbles[i];
       b.life += dt;
@@ -2613,7 +2610,6 @@
     return { rgb: last.rgb, haze: last.haze, intensity: last.intensity };
   }
 
-  // Gambar berkas sinar laser volumetrik lebar yang menyebar luas keluar bingkai
   function drawVolumetricLaserRay(ctx, ox, oy, angleRad, lengthPx, rgb, intensity, coreWidthPx, spreadRad = 0.12) {
     if (intensity <= 0.01) return;
     const [r, g, b] = rgb;
@@ -2666,7 +2662,6 @@
     ctx.stroke();
   }
 
-  // Efek Laser Volumetrik Lebar + Kabut Ruangan iOS
   function drawLaserBeamsLayer(ctx, tw, th, now = performance.now()) {
     if (!state.laserShowActive && state.laserDimLevel <= 0.01) return;
 
@@ -2760,7 +2755,6 @@
     ctx.restore();
   }
 
-  // Gambar awan mendung & hujan deras (👎👎)
   function drawStormCloudsAndRain(ctx, tw, th) {
     if (state.stormClouds.length === 0 && state.rainDrops.length === 0) return;
 
@@ -2806,7 +2800,6 @@
     ctx.restore();
   }
 
-  // Gambar Hati Merah 3D Mengilap (🫶)
   function drawGlossy3DHeart(ctx, x, y, sizePx, rot, alpha) {
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -2841,7 +2834,6 @@
     ctx.restore();
   }
 
-  // Gambar Ikon Jempol Putih Bersih Khas iOS
   function drawCleanIosThumbGlyph(ctx, isUp, rMain) {
     ctx.save();
     if (!isUp) {
@@ -2881,7 +2873,6 @@
     ctx.restore();
   }
 
-  // Gambar Gelembung Pikiran Kaca Transparan + Jempol Putih (👍 / 👎)
   function drawThoughtThumbBubble(ctx, tw, th, b) {
     const progress = b.life / b.maxLife;
     let scale = 1;
@@ -2934,7 +2925,6 @@
     ctx.restore();
   }
 
-  // Render Seluruh Lapisan Reaksi (Belakang Subjek + Depan Subjek)
   function renderReactionEffectsToCanvas(targetCanvas, targetCtx, isMirroredView) {
     const now = performance.now();
     if (!state.reactionsEnabled && !hasAnyActiveReactionEffects(now)) return false;
@@ -2950,7 +2940,6 @@
       state.fireworkRockets.length > 0 ||
       state.reactionParticles.some((p) => p.kind === 'firework');
 
-    // A. Lapisan Belakang Subjek (Laser Volumetrik Lebar iOS, Awan Mendung, Kembang Api)
     if (hasBackLayer) {
       if (reactionBackLayerCanvas.width !== tw || reactionBackLayerCanvas.height !== th) {
         reactionBackLayerCanvas.width = tw;
@@ -3051,7 +3040,6 @@
       targetCtx.drawImage(reactionBackLayerCanvas, 0, 0, tw, th);
     }
 
-    // B. Lapisan Depan Subjek (Konfeti, Balon, Hati 3D, Gelembung Jempol)
     for (const p of state.reactionParticles) {
       if (p.kind === 'firework') continue;
       const progress = p.life / p.maxLife;
@@ -3259,7 +3247,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Foto & Video Murni (720x1280 HD untuk Video agar 30fps mulus) & Pengukur Cahaya
+  // 2. Dimensi Foto & Video Murni & Pengukur Cahaya
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio) {
     if (state.cameraMode === 'video') return { width: 720, height: 1280 };
@@ -4130,7 +4118,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Perekaman VIDEO 30fps Mulus Tanpa Patah-Patah (Sinkron Frame Manual + Reaksi)
+  // 6. Perekaman VIDEO 30fps Mulus Tanpa Patah-Patah
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -4503,7 +4491,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Pratinjau & Galeri Lokal Ala iOS Photos (Full-Screen, Filmstrip, Swipe, Info Sheet)
+  // 7. Pratinjau & Antarmuka Galeri Lokal Ala iOS Photos
   // --------------------------------------------------------------------------
   function releaseActiveVideoUrl() {
     if (state.activeVideoObjectUrl) {
@@ -4513,90 +4501,118 @@
   }
 
   function formatIosGalleryDate(timestamp) {
-    const d = new Date(timestamp || Date.now());
+    if (!timestamp) return 'Hari Ini';
+    const d = new Date(timestamp);
     const now = new Date();
     const isToday =
       d.getDate() === now.getDate() &&
       d.getMonth() === now.getMonth() &&
       d.getFullYear() === now.getFullYear();
 
-    const timeStr = d.toLocaleTimeString('id-ID', {
-      hour: '2-digit',
-      minute: '2-digit'
-    }).replace('.', ':');
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    const isYesterday =
+      d.getDate() === yesterday.getDate() &&
+      d.getMonth() === yesterday.getMonth() &&
+      d.getFullYear() === yesterday.getFullYear();
 
-    if (isToday) return `Hari Ini, ${timeStr}`;
-
-    const dateStr = d.toLocaleDateString('id-ID', {
-      day: 'numeric',
-      month: 'short',
-      year: d.getFullYear() !== now.getFullYear() ? 'numeric' : undefined
-    });
-    return `${dateStr}, ${timeStr}`;
+    const timeStr = d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    if (isToday) return `Hari Ini • ${timeStr}`;
+    if (isYesterday) return `Kemarin • ${timeStr}`;
+    return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
   }
 
-  function renderFilmstripBar(activeId) {
-    if (!dom.iosFilmstripBar) return;
-    dom.iosFilmstripBar.innerHTML = '';
+  function formatByteSize(bytes) {
+    if (!bytes || bytes <= 0) return '—';
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+
+  function populateInfoSheetMetadata(item) {
+    if (!item) return;
+    if (dom.infoSheetFileName) dom.infoSheetFileName.textContent = item.fileName;
+    if (dom.previewMetaInfo) dom.previewMetaInfo.textContent = item.metaText || 'Tersimpan lokal di perangkat';
+
+    if (dom.infoTypeVal) {
+      if (item.isPureVideo) dom.infoTypeVal.textContent = 'VIDEO';
+      else if (item.isMotion) dom.infoTypeVal.textContent = 'LIVE JPG';
+      else if (item.badgeText === 'PT') dom.infoTypeVal.textContent = 'POTRET';
+      else dom.infoTypeVal.textContent = 'JPG';
+    }
+
+    if (dom.infoDimVal) {
+      const dimMatch = (item.metaText || '').match(/(\d{3,4})\s*[×x]\s*(\d{3,4})/);
+      dom.infoDimVal.textContent = dimMatch ? `${dimMatch[1]}×${dimMatch[2]}` : 'HD';
+    }
+
+    if (dom.infoSizeVal) {
+      const sz = item.fileSize || (item.blob ? item.blob.size : 0);
+      dom.infoSizeVal.textContent = formatByteSize(sz);
+    }
+  }
+
+  function closeInfoSheet() {
+    if (dom.iosInfoSheet) dom.iosInfoSheet.classList.add('hidden');
+    if (dom.btnToggleInfoSheet) dom.btnToggleInfoSheet.classList.remove('active');
+  }
+
+  function toggleInfoSheet() {
+    if (!dom.iosInfoSheet) return;
+    const willOpen = dom.iosInfoSheet.classList.contains('hidden');
+    if (willOpen && state.activeItem) {
+      populateInfoSheetMetadata(state.activeItem);
+      dom.iosInfoSheet.classList.remove('hidden');
+      if (dom.btnToggleInfoSheet) dom.btnToggleInfoSheet.classList.add('active');
+    } else {
+      closeInfoSheet();
+    }
+  }
+
+  function renderFilmstripBar() {
+    const bar = dom.iosFilmstripBar;
+    if (!bar) return;
 
     if (state.galleryItems.length <= 1) {
-      dom.iosFilmstripBar.classList.add('hidden');
+      bar.innerHTML = '';
+      bar.classList.add('hidden');
       return;
     }
 
-    dom.iosFilmstripBar.classList.remove('hidden');
+    bar.classList.remove('hidden');
+    bar.innerHTML = '';
+
     for (const item of state.galleryItems) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'ios-film-thumb' + (item.id === activeId ? ' active' : '');
+      const isSelected = state.activeItem && state.activeItem.id === item.id;
+      btn.className = `ios-filmstrip-item${isSelected ? ' active' : ''}`;
       btn.setAttribute('aria-label', item.fileName);
 
       const img = document.createElement('img');
       img.src = item.compactThumbUrl || item.thumbDataUrl;
-      img.alt = '';
+      img.alt = item.fileName;
       img.loading = 'lazy';
       btn.appendChild(img);
 
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        triggerHaptic(8);
-        openSingleItemPreview(item);
+      if (item.isMotion || item.isPureVideo) {
+        const dot = document.createElement('span');
+        dot.className = 'ios-filmstrip-dot';
+        btn.appendChild(dot);
+      }
+
+      btn.addEventListener('click', () => {
+        if (!state.activeItem || state.activeItem.id !== item.id) {
+          triggerHaptic(8);
+          openSingleItemPreview(item);
+        }
       });
 
-      dom.iosFilmstripBar.appendChild(btn);
-    }
-
-    requestAnimationFrame(() => {
-      const activeThumb = dom.iosFilmstripBar.querySelector('.ios-film-thumb.active');
-      if (activeThumb) {
-        activeThumb.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      bar.appendChild(btn);
+      if (isSelected) {
+        requestAnimationFrame(() => {
+          btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        });
       }
-    });
-  }
-
-  function updateInfoSheetDetails(item) {
-    if (!item) return;
-    if (dom.infoSheetFileName) dom.infoSheetFileName.textContent = item.fileName;
-    if (dom.previewMetaInfo) dom.previewMetaInfo.textContent = item.metaText || 'Tersimpan di browser';
-
-    const typeMap = {
-      LIVE: 'Live Photo (JPG+MP4)',
-      PT: 'Foto Potret',
-      VID: 'Video HD',
-      JPG: 'Foto Standar'
-    };
-    if (dom.infoTypeVal) dom.infoTypeVal.textContent = typeMap[item.badgeText] || item.badgeText || 'JPG';
-
-    const dimMatch = (item.metaText || '').match(/(\d+\s*[×x]\s*\d+)/i);
-    if (dom.infoDimVal) {
-      dom.infoDimVal.textContent = dimMatch ? dimMatch[1].replace(/\s+/g, '') : (item.isPureVideo ? '720×1280' : 'HD');
-    }
-
-    const bytes = item.fileSize || (item.blob ? item.blob.size : 0);
-    if (dom.infoSizeVal) {
-      dom.infoSizeVal.textContent = bytes >= 1024 * 1024
-        ? `${(bytes / (1024 * 1024)).toFixed(2)} MB`
-        : `${Math.max(1, Math.round(bytes / 1024))} KB`;
     }
   }
 
@@ -4605,9 +4621,11 @@
 
     if (dom.singlePreviewPane) dom.singlePreviewPane.classList.toggle('hidden', !isSingle);
     if (dom.galleryGridPane) dom.galleryGridPane.classList.toggle('hidden', isSingle);
-    if (dom.iosInfoSheet) dom.iosInfoSheet.classList.add('hidden');
+    closeInfoSheet();
 
-    if (!isSingle) {
+    if (isSingle && state.activeItem) {
+      renderFilmstripBar();
+    } else {
       if (dom.previewLiveVideo) dom.previewLiveVideo.pause();
       renderGalleryGrid();
     }
@@ -4624,21 +4642,19 @@
     state.activeItem = item;
     releaseActiveVideoUrl();
 
-    if (dom.singlePreviewPane) dom.singlePreviewPane.classList.remove('chrome-hidden');
-    if (dom.iosInfoSheet) dom.iosInfoSheet.classList.add('hidden');
-
     if (dom.previewDateTitle) dom.previewDateTitle.textContent = formatIosGalleryDate(item.createdAt);
     if (dom.previewFileName) dom.previewFileName.textContent = item.fileName;
-    if (dom.previewStillImg) dom.previewStillImg.src = item.thumbDataUrl;
+    if (dom.previewStillImg) {
+      dom.previewStillImg.style.transform = '';
+      dom.previewStillImg.style.opacity = '1';
+      dom.previewStillImg.src = item.thumbDataUrl;
+    }
 
-    updateInfoSheetDetails(item);
-    renderFilmstripBar(item.id);
+    populateInfoSheetMetadata(item);
 
+    if (dom.previewLiveText) dom.previewLiveText.textContent = item.badgeText;
     if (dom.previewLiveBadge) {
-      dom.previewLiveBadge.classList.toggle('hidden', !item.isMotion && item.badgeText !== 'PT');
-      if (dom.previewLiveText) {
-        dom.previewLiveText.textContent = item.isMotion ? 'LIVE' : item.badgeText;
-      }
+      dom.previewLiveBadge.classList.toggle('hidden', item.badgeText === 'JPG');
     }
 
     dom.previewLiveVideo.playsInline = true;
@@ -4677,19 +4693,8 @@
     dom.previewModal.classList.remove('hidden');
   }
 
-  function navigatePreviewByOffset(offset) {
-    if (!state.activeItem || state.galleryItems.length <= 1) return;
-    const idx = state.galleryItems.findIndex((it) => it.id === state.activeItem.id);
-    if (idx < 0) return;
-    const nextIdx = idx + offset;
-    if (nextIdx >= 0 && nextIdx < state.galleryItems.length) {
-      triggerHaptic(8);
-      openSingleItemPreview(state.galleryItems[nextIdx]);
-    }
-  }
-
   function getFilteredGalleryItems() {
-    const f = state.galleryFilter || 'all';
+    const f = state.galleryFilter;
     if (f === 'live') return state.galleryItems.filter((it) => it.isMotion);
     if (f === 'portrait') return state.galleryItems.filter((it) => it.badgeText === 'PT');
     if (f === 'video') return state.galleryItems.filter((it) => it.isPureVideo);
@@ -4698,40 +4703,40 @@
 
   function renderGalleryGrid() {
     const allItems = state.galleryItems;
-    const filteredItems = getFilteredGalleryItems();
+    const items = getFilteredGalleryItems();
     const totalBytes = allItems.reduce((acc, it) => acc + (it.fileSize || (it.blob ? it.blob.size : 0)), 0);
     const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
     if (dom.galleryStorageInfo) {
-      dom.galleryStorageInfo.textContent = `${allItems.length} item • ${totalMb} MB`;
+      dom.galleryStorageInfo.textContent = `${items.length} dari ${allItems.length} item • ${totalMb} MB`;
     }
 
     dom.galleryGridContainer.innerHTML = '';
-    if (filteredItems.length === 0) {
+    if (items.length === 0) {
       dom.galleryEmptyState.classList.remove('hidden');
       return;
     }
     dom.galleryEmptyState.classList.add('hidden');
 
-    for (const item of filteredItems) {
-      const cell = document.createElement('div');
-      cell.className = 'ios-photo-cell';
+    for (const item of items) {
+      const tile = document.createElement('div');
+      tile.className = 'ios-grid-tile';
 
       const img = document.createElement('img');
       img.src = item.compactThumbUrl || item.thumbDataUrl;
       img.alt = item.fileName;
       img.loading = 'lazy';
-      cell.appendChild(img);
+      tile.appendChild(img);
 
-      if (item.isMotion || item.isPureVideo || item.badgeText === 'PT') {
+      if (item.badgeText && item.badgeText !== 'JPG') {
         const badge = document.createElement('span');
-        badge.className = 'ios-cell-badge' + (item.isMotion ? ' live' : '');
-        badge.textContent = item.isMotion ? 'LIVE' : item.badgeText;
-        cell.appendChild(badge);
+        badge.className = `ios-grid-tile-badge${item.isMotion ? ' live' : ''}`;
+        badge.textContent = item.badgeText;
+        tile.appendChild(badge);
       }
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
-      delBtn.className = 'ios-cell-del';
+      delBtn.className = 'ios-grid-tile-del';
       delBtn.setAttribute('aria-label', 'Hapus foto');
       delBtn.textContent = '×';
       delBtn.addEventListener('click', (e) => {
@@ -4740,13 +4745,13 @@
         deleteMediaFromLocalGallery(item.id);
       });
 
-      cell.addEventListener('click', () => {
+      tile.addEventListener('click', () => {
         triggerHaptic(10);
         openSingleItemPreview(item);
       });
 
-      cell.appendChild(delBtn);
-      dom.galleryGridContainer.appendChild(cell);
+      tile.appendChild(delBtn);
+      dom.galleryGridContainer.appendChild(tile);
     }
   }
 
@@ -4766,20 +4771,16 @@
     vid.muted = true;
     vid.loop = false;
     vid.classList.remove('playing');
-    if (dom.previewLiveBadge) dom.previewLiveBadge.classList.add('playing-now');
 
     const startPlayback = () => {
       vid.currentTime = 0;
       vid.play().then(() => {
         revealVideoOnlyWhenFrameReady(vid);
-      }).catch(() => {
-        if (dom.previewLiveBadge) dom.previewLiveBadge.classList.remove('playing-now');
-      });
+      }).catch(() => {});
     };
 
     vid.onended = () => {
       vid.classList.remove('playing');
-      if (dom.previewLiveBadge) dom.previewLiveBadge.classList.remove('playing-now');
     };
 
     if (vid.readyState >= 2) {
@@ -4790,6 +4791,24 @@
         startPlayback();
       };
     }
+  }
+
+  function navigateGalleryByOffset(delta) {
+    if (!state.activeItem || state.galleryItems.length <= 1) return;
+    const curIdx = state.galleryItems.findIndex((it) => it.id === state.activeItem.id);
+    if (curIdx < 0) return;
+    const nextIdx = curIdx + delta;
+    if (nextIdx >= 0 && nextIdx < state.galleryItems.length) {
+      triggerHaptic(8);
+      openSingleItemPreview(state.galleryItems[nextIdx]);
+    }
+  }
+
+  function closeGalleryModal() {
+    if (dom.previewLiveVideo) dom.previewLiveVideo.pause();
+    releaseActiveVideoUrl();
+    closeInfoSheet();
+    if (dom.previewModal) dom.previewModal.classList.add('hidden');
   }
 
   async function downloadActiveMedia() {
@@ -5281,7 +5300,7 @@
       saveCameraSettings();
     });
 
-    // Event Listener Galeri Lokal Ala iOS Photos
+    // Event Galeri Ala iOS Photos
     dom.btnLastPhoto.addEventListener('click', () => {
       if (state.isRecordingVideo) return;
       triggerHaptic(10);
@@ -5304,20 +5323,42 @@
       dom.btnCloseGallerySheet.addEventListener('click', () => {
         triggerHaptic(8);
         if (state.activeItem && state.galleryItems.length > 0) {
-          openSingleItemPreview(state.activeItem);
+          switchPreviewTab('single');
         } else {
-          dom.previewLiveVideo.pause();
-          releaseActiveVideoUrl();
-          dom.previewModal.classList.add('hidden');
+          closeGalleryModal();
         }
       });
     }
 
-    dom.btnClosePreview.addEventListener('click', () => {
-      triggerHaptic(8);
-      dom.previewLiveVideo.pause();
-      releaseActiveVideoUrl();
-      dom.previewModal.classList.add('hidden');
+    if (dom.btnClosePreview) {
+      dom.btnClosePreview.addEventListener('click', () => {
+        triggerHaptic(8);
+        closeGalleryModal();
+      });
+    }
+
+    if (dom.btnToggleInfoSheet) {
+      dom.btnToggleInfoSheet.addEventListener('click', () => {
+        triggerHaptic(8);
+        toggleInfoSheet();
+      });
+    }
+
+    if (dom.btnCloseInfoSheet) {
+      dom.btnCloseInfoSheet.addEventListener('click', () => {
+        triggerHaptic(8);
+        closeInfoSheet();
+      });
+    }
+
+    dom.galleryFilterPills.forEach((pill) => {
+      pill.addEventListener('click', () => {
+        const chosenFilter = pill.dataset.gfilter || 'all';
+        state.galleryFilter = chosenFilter;
+        triggerHaptic(8);
+        dom.galleryFilterPills.forEach((p) => p.classList.toggle('active', p === pill));
+        renderGalleryGrid();
+      });
     });
 
     if (dom.btnPlayLivePreview) {
@@ -5327,97 +5368,102 @@
       });
     }
 
-    if (dom.btnToggleInfoSheet) {
-      dom.btnToggleInfoSheet.addEventListener('click', () => {
-        triggerHaptic(8);
-        if (dom.iosInfoSheet) {
-          dom.iosInfoSheet.classList.toggle('hidden');
-        }
-      });
-    }
-
-    if (dom.btnCloseInfoSheet) {
-      dom.btnCloseInfoSheet.addEventListener('click', () => {
-        triggerHaptic(8);
-        if (dom.iosInfoSheet) dom.iosInfoSheet.classList.add('hidden');
-      });
-    }
-
-    dom.iosFilterPills.forEach((pill) => {
-      pill.addEventListener('click', () => {
-        triggerHaptic(8);
-        state.galleryFilter = pill.dataset.gfilter || 'all';
-        dom.iosFilterPills.forEach((p) => p.classList.toggle('active', p === pill));
-        renderGalleryGrid();
-      });
-    });
-
+    // Gesture Stage Galeri iOS Photos: Swipe Kiri/Kanan, Swipe Bawah Tutup, Tekan Lama Live Photo
     if (dom.previewMediaBox) {
-      let pvTouchStartX = 0;
-      let pvTouchStartY = 0;
-      let pvLongPressTimer = null;
-      let pvLongPressed = false;
+      let galStartX = 0;
+      let galStartY = 0;
+      let galDeltaX = 0;
+      let galDeltaY = 0;
+      let galAxis = null;
+      let galLongPressTimer = null;
+      let galLongPressTriggered = false;
+
+      const clearGalLongPress = () => {
+        if (galLongPressTimer) {
+          clearTimeout(galLongPressTimer);
+          galLongPressTimer = null;
+        }
+      };
 
       dom.previewMediaBox.addEventListener('touchstart', (e) => {
         if (e.touches.length !== 1) return;
-        pvTouchStartX = e.touches[0].clientX;
-        pvTouchStartY = e.touches[0].clientY;
-        pvLongPressed = false;
+        galStartX = e.touches[0].clientX;
+        galStartY = e.touches[0].clientY;
+        galDeltaX = 0;
+        galDeltaY = 0;
+        galAxis = null;
+        galLongPressTriggered = false;
 
-        clearTimeout(pvLongPressTimer);
-        if (state.activeItem && state.activeItem.isMotion) {
-          pvLongPressTimer = setTimeout(() => {
-            pvLongPressed = true;
-            triggerHaptic(12);
+        clearGalLongPress();
+        galLongPressTimer = setTimeout(() => {
+          galLongPressTriggered = true;
+          if (state.activeItem && state.activeItem.isMotion) {
+            triggerHaptic(14);
             playLiveClipOnce();
-          }, 260);
-        }
+          }
+        }, 320);
       }, { passive: true });
 
       dom.previewMediaBox.addEventListener('touchmove', (e) => {
         if (e.touches.length !== 1) return;
-        const dx = e.touches[0].clientX - pvTouchStartX;
-        const dy = e.touches[0].clientY - pvTouchStartY;
-        if (Math.hypot(dx, dy) > 12) {
-          clearTimeout(pvLongPressTimer);
+        galDeltaX = e.touches[0].clientX - galStartX;
+        galDeltaY = e.touches[0].clientY - galStartY;
+
+        if (Math.hypot(galDeltaX, galDeltaY) > 12) {
+          clearGalLongPress();
+        }
+
+        if (!galAxis && (Math.abs(galDeltaX) > 14 || Math.abs(galDeltaY) > 14)) {
+          galAxis = Math.abs(galDeltaX) >= Math.abs(galDeltaY) ? 'x' : 'y';
+        }
+
+        if (galAxis === 'x' && dom.previewStillImg) {
+          dom.previewStillImg.style.transition = 'none';
+          dom.previewStillImg.style.transform = `translate3d(${galDeltaX * 0.45}px, 0, 0)`;
+        } else if (galAxis === 'y' && galDeltaY > 0 && dom.previewStillImg) {
+          const scale = Math.max(0.84, 1 - galDeltaY / 900);
+          dom.previewStillImg.style.transition = 'none';
+          dom.previewStillImg.style.transform = `translate3d(0, ${galDeltaY * 0.65}px, 0) scale(${scale})`;
         }
       }, { passive: true });
 
-      dom.previewMediaBox.addEventListener('touchend', (e) => {
-        clearTimeout(pvLongPressTimer);
-        if (pvLongPressed) {
-          pvLongPressed = false;
-          return;
+      dom.previewMediaBox.addEventListener('touchend', () => {
+        clearGalLongPress();
+        if (dom.previewStillImg) {
+          dom.previewStillImg.style.transition = 'transform 0.2s ease';
+          dom.previewStillImg.style.transform = '';
         }
-        if (!e.changedTouches || e.changedTouches.length !== 1) return;
-        const dx = e.changedTouches[0].clientX - pvTouchStartX;
-        const dy = e.changedTouches[0].clientY - pvTouchStartY;
 
-        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
-          navigatePreviewByOffset(dx < 0 ? 1 : -1);
+        if (galLongPressTriggered) {
+          galLongPressTriggered = false;
           return;
         }
 
-        if (dy > 75 && Math.abs(dy) > Math.abs(dx) * 1.4) {
-          dom.previewLiveVideo.pause();
-          releaseActiveVideoUrl();
-          dom.previewModal.classList.add('hidden');
+        if (galAxis === 'x' && Math.abs(galDeltaX) > 54) {
+          if (galDeltaX < 0) navigateGalleryByOffset(1);
+          else navigateGalleryByOffset(-1);
           return;
         }
 
-        if (Math.hypot(dx, dy) < 12) {
+        if (galAxis === 'y' && galDeltaY > 95) {
+          triggerHaptic(10);
+          closeGalleryModal();
+          return;
+        }
+
+        if (Math.hypot(galDeltaX, galDeltaY) < 12) {
           if (dom.iosInfoSheet && !dom.iosInfoSheet.classList.contains('hidden')) {
-            dom.iosInfoSheet.classList.add('hidden');
-          } else if (dom.singlePreviewPane) {
-            dom.singlePreviewPane.classList.toggle('chrome-hidden');
+            closeInfoSheet();
+          } else if (state.activeItem && state.activeItem.isMotion) {
+            playLiveClipOnce();
           }
         }
       });
 
       dom.previewMediaBox.addEventListener('click', (e) => {
         if (e.detail === 0) return;
-        if (dom.iosInfoSheet && !dom.iosInfoSheet.classList.contains('hidden')) {
-          dom.iosInfoSheet.classList.add('hidden');
+        if (state.activeItem && state.activeItem.isMotion) {
+          playLiveClipOnce();
         }
       });
     }
