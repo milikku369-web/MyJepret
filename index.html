@@ -14,7 +14,7 @@
   <div id="retinaFlashOverlay" class="retina-flash-overlay" aria-hidden="true"></div>
 
   <div id="cameraShell" class="ios-camera-shell" data-ratio="3:4" data-camera-mode="photo" data-recording="false">
-    <!-- Top Bar Bulat Minimalis (Timer Muncul Hanya Saat Merekam • Kanan: Bukaan • Timer • Rasio • Live • Pengaturan) -->
+    <!-- Top Bar Bulat Minimalis (Kiri: Flash • Filter • Reaksi | Kanan: Bukaan • Timer • Rasio • Live • Pengaturan) -->
     <header class="ios-top-bar">
       <div class="ios-top-left">
         <button id="btnFlash" class="ios-circle-btn" type="button" data-mode="off" aria-label="Mode Flash">
@@ -29,6 +29,14 @@
             <circle cx="12" cy="8.5" r="4.5"/>
             <circle cx="8.8" cy="14.5" r="4.5"/>
             <circle cx="15.2" cy="14.5" r="4.5"/>
+          </svg>
+        </button>
+
+        <button id="btnReaction" class="ios-circle-btn" type="button" aria-pressed="false" aria-label="Reaksi Gestur">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11V4.5a1.5 1.5 0 0 1 3 0V11"/>
+            <path d="M12 11V3.5a1.5 1.5 0 0 1 3 0V11"/>
+            <path d="M15 11.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-2a6 6 0 0 1-5.2-3l-1.9-3.3a1.5 1.5 0 0 1 2.5-1.6L7 15V9.5a1.5 1.5 0 0 1 3 0V11"/>
           </svg>
         </button>
       </div>
@@ -78,6 +86,7 @@
       <main id="viewfinderStage" class="ios-viewfinder-stage" data-ratio="3:4" data-camera-mode="photo">
         <video id="viewfinder" autoplay playsinline muted></video>
         <canvas id="portraitPreviewCanvas" class="portrait-preview-canvas hidden" aria-hidden="true"></canvas>
+        <canvas id="reactionCanvas" class="reaction-overlay-canvas hidden" aria-hidden="true"></canvas>
         <canvas id="lensTransitionCanvas" class="lens-transition-canvas" aria-hidden="true"></canvas>
         <div id="modeBlurOverlay" class="mode-blur-overlay" aria-hidden="true"></div>
         <div id="cameraGridOverlay" class="camera-grid-overlay hidden" aria-hidden="true">
@@ -126,6 +135,7 @@
         <div class="ios-vf-badges">
           <span id="lensStatusBadge" class="vf-pill">1.0x</span>
           <span id="recBufferBadge" class="vf-pill vf-pill-accent hidden">LIVE</span>
+          <span id="reactionStatusBadge" class="vf-pill vf-pill-reaction hidden">REAKSI</span>
         </div>
 
         <!-- Badge Kunci Fokus & Cahaya (AE/AF Lock) -->
@@ -437,10 +447,10 @@
   <canvas id="bufferCanvas" class="hidden" aria-hidden="true"></canvas>
   <canvas id="videoRecordCanvas" class="hidden" aria-hidden="true"></canvas>
 
-  <!-- Loader Ringan MediaPipe Image Segmenter untuk Bokeh Potret AI -->
+  <!-- Loader Ringan MediaPipe (Image Segmenter + Gesture Recognizer untuk Reaksi & Potret) -->
   <script type="module">
-    import { ImageSegmenter, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
-    window.__MyJepretMediaPipe = { ImageSegmenter, FilesetResolver };
+    import { ImageSegmenter, GestureRecognizer, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+    window.__MyJepretMediaPipe = { ImageSegmenter, GestureRecognizer, FilesetResolver };
     window.dispatchEvent(new Event('myjepret-mediapipe-ready'));
   </script>
   <script src="script.js"></script>
