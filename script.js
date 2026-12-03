@@ -333,10 +333,12 @@
 
     isCapturing: false,
     isRecordingVideo: false,
+    usedReactionDuringVideo: false,
     mediaRecorder: null,
     recordedChunks: [],
     videoTimerInterval: null,
     videoRenderHandle: null,
+    videoRenderUseRvfc: false,
     videoStreamCleanup: null,
     videoSeconds: 0,
 
@@ -373,7 +375,7 @@
   }
 
   function updateLiveBadgePill() {
-    const showLive = state.cameraMode !== 'video' && state.liveEnabled;
+    const showLive = state.cameraMode !== 'video' && !state.isRecordingVideo && state.liveEnabled;
     dom.recBufferBadge.textContent = 'LIVE';
     dom.recBufferBadge.classList.toggle('hidden', !showLive);
   }
@@ -466,6 +468,9 @@
 
   function applyReactionToggleUI(enabled, { persist = true } = {}) {
     state.reactionsEnabled = Boolean(enabled);
+    if (state.reactionsEnabled && state.isRecordingVideo) {
+      state.usedReactionDuringVideo = true;
+    }
     if (dom.btnReaction) {
       dom.btnReaction.classList.toggle('active', state.reactionsEnabled);
       dom.btnReaction.setAttribute('aria-pressed', String(state.reactionsEnabled));
@@ -1907,6 +1912,7 @@
   }
 
   function startPortraitPreviewLoop() {
+    if (state.isRecordingVideo) return;
     if (state.portraitPreviewHandle !== null) return;
     ensurePortraitSegmenterLoaded();
 
@@ -1915,7 +1921,7 @@
     state.portraitPreviewUseRvfc = useRvfc;
 
     const processFrame = (now) => {
-      if (state.cameraMode !== 'portrait') {
+      if (state.cameraMode !== 'portrait' || state.isRecordingVideo) {
         stopPortraitPreviewLoop();
         return;
       }
@@ -1947,7 +1953,7 @@
         canvas.classList.remove('hidden');
       }
 
-      if (state.cameraMode === 'portrait') {
+      if (state.cameraMode === 'portrait' && !state.isRecordingVideo) {
         if (useRvfc) {
           state.portraitPreviewHandle = vid.requestVideoFrameCallback(processFrame);
         } else {
@@ -2291,6 +2297,9 @@
     if (now - lastTrig < cooldownMs) return;
 
     state.gestureCooldownMap[gestureKey] = now;
+    if (state.isRecordingVideo) {
+      state.usedReactionDuringVideo = true;
+    }
     triggerHaptic(14);
 
     switch (gestureKey) {
@@ -2417,12 +2426,16 @@
       state.fireworkRockets.length > 0 ||
       state.reactionParticles.some((p) => p.kind === 'firework');
 
+    // Tetap aktifkan segmentasi latar belakang saat efek reaksi belakang subjek (Laser/Hujan/Kembang Api) muncul, dengan throttle lebih hemat saat recording
     if (needBackSegmentation && state.cameraMode !== 'portrait') {
       if (!state.segmenterReady && !state.segmenterLoading) {
         ensurePortraitSegmenterLoaded();
-      } else if (state.segmenterReady && now - state.lastSegInferTs >= 55) {
-        state.lastSegInferTs = now;
-        updateSegmentationMaskFromVideo(now);
+      } else {
+        const segInterval = state.isRecordingVideo ? 90 : 55;
+        if (state.segmenterReady && now - state.lastSegInferTs >= segInterval) {
+          state.lastSegInferTs = now;
+          updateSegmentationMaskFromVideo(now);
+        }
       }
     }
   }
@@ -3093,7 +3106,8 @@
       const dt = Math.min(0.08, Math.max(0.008, (now - state.lastReactionFrameTs) / 1000));
       state.lastReactionFrameTs = now;
 
-      if (state.reactionsEnabled && now - state.lastGestureInferTs >= 75) {
+      const inferInterval = state.isRecordingVideo ? 95 : 75;
+      if (state.reactionsEnabled && now - state.lastGestureInferTs >= inferInterval) {
         state.lastGestureInferTs = now;
         processGestureRecognitionFrame(now);
       }
@@ -3727,7 +3741,7 @@
       setTorch(true);
     }
 
-    if (state.cameraMode === 'portrait') {
+    if (state.cameraMode === 'portrait' && !state.isRecordingVideo) {
       startPortraitPreviewLoop();
     }
 
@@ -3928,7 +3942,8 @@
   }
 
   function startHardwareLiveClipRecorder(captureSize, isPortrait) {
-    if (!state.stream || !window.MediaRecorder) return null;
+    // Jangan jalankan Live Photo saat perekaman video aktif agar tidak membebani RAM
+    if (!state.stream || !window.MediaRecorder || state.isRecordingVideo) return null;
 
     const needsProcessedTrack =
       state.aspectRatio !== '3:4' ||
@@ -3984,23 +3999,19 @@
       };
     }
 
-    const mimeCandidates = [
-      'video/mp4;codecs=avc1',
-      'video/mp4',
-      'video/webm;codecs=vp8',
-      'video/webm'
-    ];
-    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+    const options = getOptimalVideoOptions(6_000_000);
     const chunks = [];
 
     let recorder = null;
     try {
-      const opts = { videoBitsPerSecond: 6_000_000 };
-      if (mimeType) opts.mimeType = mimeType;
-      recorder = new MediaRecorder(targetStream, opts);
+      recorder = new MediaRecorder(targetStream, options);
     } catch {
-      if (cleanupProcessed) cleanupProcessed();
-      return null;
+      try {
+        recorder = new MediaRecorder(targetStream);
+      } catch {
+        if (cleanupProcessed) cleanupProcessed();
+        return null;
+      }
     }
 
     recorder.ondataavailable = (e) => {
@@ -4008,7 +4019,7 @@
     };
 
     const startedAt = performance.now();
-    recorder.start(80);
+    recorder.start(250);
 
     return {
       stopAndGetBlob: () =>
@@ -4097,7 +4108,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Perekaman VIDEO Ringan (Sinkron Lensa 0.6x <-> 1x + Reaksi Gestur + Filter)
+  // 6. Perekaman VIDEO Terpadu (Reaksi Bisa Dinyalakan/Dimatikan di Tengah Rekaman)
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -4105,84 +4116,41 @@
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
   }
 
-  function buildLightweight9x16VideoTrack() {
-    const canSwitchPhysicalRearLens =
-      !isFrontCameraActive() &&
-      hasUltrawideSupport() &&
-      Boolean(state.ultrawideDeviceId) &&
-      Boolean(state.mainRearDeviceId);
+  // Prioritaskan Codec Hardware Acceleration (H.264/AVC)
+  function getOptimalVideoOptions(bitrate = 10_000_000) {
+    const codecs = [
+      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+      'video/mp4;codecs=avc1,mp4a.40.2',
+      'video/mp4;codecs=avc1',
+      'video/webm;codecs=h264,opus',
+      'video/webm;codecs=h264',
+      'video/webm;codecs=vp8,opus',
+      'video/webm;codecs=vp8',
+      'video/mp4',
+      'video/webm'
+    ];
 
-    if (
-      !canSwitchPhysicalRearLens &&
-      !state.reactionsEnabled &&
-      !hasAnyActiveReactionEffects() &&
-      typeof window.MediaStreamTrackProcessor === 'function' &&
-      typeof window.MediaStreamTrackGenerator === 'function' &&
-      !isFrontCameraActive() &&
-      state.digitalCropZoom <= 1.02 &&
-      state.activeFilter === 'none' &&
-      (state.focusCaps.exposureRange || Math.abs(state.exposureBias) < 0.02) &&
-      state.videoTrack
-    ) {
-      try {
-        const processor = new MediaStreamTrackProcessor({ track: state.videoTrack });
-        const generator = new MediaStreamTrackGenerator({ kind: 'video' });
-        const abortCtrl = new AbortController();
-
-        const transformer = new TransformStream({
-          transform(frame, controller) {
-            try {
-              const srcW = frame.displayWidth || frame.codedWidth;
-              const srcH = frame.displayHeight || frame.codedHeight;
-              const targetAspect = 9 / 16;
-              let cw = srcW;
-              let ch = srcH;
-              if (srcW / srcH > targetAspect) {
-                cw = Math.floor((srcH * targetAspect) / 2) * 2;
-              } else {
-                ch = Math.floor((srcW / targetAspect) / 2) * 2;
-              }
-              const cx = Math.floor((srcW - cw) / 4) * 2;
-              const cy = Math.floor((srcH - ch) / 4) * 2;
-
-              const cropped = new VideoFrame(frame, {
-                visibleRect: { x: cx, y: cy, width: cw, height: ch }
-              });
-              frame.close();
-              controller.enqueue(cropped);
-            } catch {
-              controller.enqueue(frame);
-            }
-          }
-        });
-
-        processor.readable
-          .pipeThrough(transformer, { signal: abortCtrl.signal })
-          .pipeTo(generator.writable, { signal: abortCtrl.signal })
-          .catch(() => {});
-
+    for (const mimeType of codecs) {
+      if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mimeType)) {
         return {
-          track: generator,
-          cleanup: () => {
-            try { abortCtrl.abort(); } catch {}
-            try { generator.stop(); } catch {}
-          }
+          mimeType,
+          videoBitsPerSecond: bitrate
         };
-      } catch {}
+      }
     }
+    return { videoBitsPerSecond: bitrate };
+  }
 
+  // Selalu gunakan videoRecordCanvas dengan rendering selektif agar Mode Reaksi bisa dinyalakan kapan saja di tengah rekaman
+  function buildUnifiedVideoTrack() {
     const vidSize = getAlignedCaptureSize('9:16');
     const recCanvas = dom.videoRecordCanvas;
     recCanvas.width = vidSize.width;
     recCanvas.height = vidSize.height;
-    drawCroppedVideoFrame(recCanvas, videoRecordCtx, false, true);
-
-    const canvasStream = recCanvas.captureStream(30);
-    const canvasTrack = canvasStream.getVideoTracks()[0];
-    let active = true;
 
     const renderLatestVideoFrame = () => {
-      if (!drawCroppedVideoFrame(recCanvas, videoRecordCtx, false, true)) {
+      const shouldDrawReactions = state.reactionsEnabled || hasAnyActiveReactionEffects();
+      if (!drawCroppedVideoFrame(recCanvas, videoRecordCtx, false, shouldDrawReactions)) {
         const transCanvas = dom.lensTransitionCanvas;
         if (transCanvas && transCanvas.classList.contains('active') && transCanvas.width > 0 && transCanvas.height > 0) {
           const srcW = transCanvas.width;
@@ -4201,20 +4169,46 @@
             sy = Math.round((srcH - sh) / 2);
           }
           videoRecordCtx.drawImage(transCanvas, sx, sy, sw, sh, 0, 0, tw, th);
+          if (shouldDrawReactions) {
+            renderReactionEffectsToCanvas(recCanvas, videoRecordCtx, shouldMirrorSavedSelfie());
+          }
         }
       }
     };
 
-    state.videoRenderHandle = setInterval(() => {
-      if (active) renderLatestVideoFrame();
-    }, 33);
+    renderLatestVideoFrame();
+
+    const canvasStream = recCanvas.captureStream(30);
+    const canvasTrack = canvasStream.getVideoTracks()[0];
+    let active = true;
+
+    const vid = dom.viewfinder;
+    const useRvfc = vid && typeof vid.requestVideoFrameCallback === 'function';
+    state.videoRenderUseRvfc = useRvfc;
+
+    if (useRvfc) {
+      const pumpVideoFrame = () => {
+        if (!active) return;
+        renderLatestVideoFrame();
+        state.videoRenderHandle = vid.requestVideoFrameCallback(pumpVideoFrame);
+      };
+      state.videoRenderHandle = vid.requestVideoFrameCallback(pumpVideoFrame);
+    } else {
+      state.videoRenderHandle = setInterval(() => {
+        if (active) renderLatestVideoFrame();
+      }, 33);
+    }
 
     return {
       track: canvasTrack,
       cleanup: () => {
         active = false;
         if (state.videoRenderHandle !== null) {
-          clearInterval(state.videoRenderHandle);
+          if (state.videoRenderUseRvfc && vid && typeof vid.cancelVideoFrameCallback === 'function') {
+            try { vid.cancelVideoFrameCallback(state.videoRenderHandle); } catch {}
+          } else {
+            clearInterval(state.videoRenderHandle);
+          }
           state.videoRenderHandle = null;
         }
         canvasStream.getTracks().forEach((t) => {
@@ -4232,6 +4226,9 @@
     triggerHaptic(18);
     playShutterAudioEffect('video-start');
 
+    // Hentikan pratinjau bokeh potret selama perekaman video aktif
+    stopPortraitPreviewLoop();
+
     if (state.flashMode === 'on' && !dom.btnFlash.disabled) {
       setTorch(true);
     }
@@ -4244,31 +4241,26 @@
       state.audioStream = null;
     }
 
-    const pipeline = buildLightweight9x16VideoTrack();
+    state.usedReactionDuringVideo = Boolean(state.reactionsEnabled);
+    const pipeline = buildUnifiedVideoTrack();
     state.videoStreamCleanup = pipeline.cleanup;
 
     const recordStream = new MediaStream([pipeline.track, ...audioTracks]);
-
-    const mimeCandidates = [
-      'video/mp4;codecs=avc1,mp4a.40.2',
-      'video/mp4;codecs=avc1',
-      'video/mp4',
-      'video/webm;codecs=vp9,opus',
-      'video/webm'
-    ];
-    const supportedMime = mimeCandidates.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+    const options = getOptimalVideoOptions(10_000_000);
 
     state.recordedChunks = [];
     try {
-      const options = { videoBitsPerSecond: 12_000_000 };
-      if (supportedMime) options.mimeType = supportedMime;
       state.mediaRecorder = new MediaRecorder(recordStream, options);
     } catch {
-      if (state.videoStreamCleanup) {
-        state.videoStreamCleanup();
-        state.videoStreamCleanup = null;
+      try {
+        state.mediaRecorder = new MediaRecorder(recordStream);
+      } catch {
+        if (state.videoStreamCleanup) {
+          state.videoStreamCleanup();
+          state.videoStreamCleanup = null;
+        }
+        return;
       }
-      return;
     }
 
     state.mediaRecorder.ondataavailable = (e) => {
@@ -4288,9 +4280,11 @@
         state.audioStream = null;
       }
 
-      const isMp4 = (state.mediaRecorder.mimeType || '').includes('mp4');
+      const finalMime = state.mediaRecorder.mimeType || 'video/mp4';
+      const isMp4 = finalMime.includes('mp4');
       const ext = isMp4 ? 'mp4' : 'webm';
-      const blob = new Blob(state.recordedChunks, { type: state.mediaRecorder.mimeType || 'video/mp4' });
+      const blob = new Blob(state.recordedChunks, { type: finalMime });
+      state.recordedChunks = [];
 
       const vidSize = getAlignedCaptureSize('9:16');
       dom.bufferCanvas.width = vidSize.width;
@@ -4300,6 +4294,7 @@
       const compactThumbUrl = createCompactThumbnailFromCanvas(dom.bufferCanvas) || thumbDataUrl;
 
       const filterSuffix = state.activeFilter !== 'none' ? ` • Filter ${getActiveColorFilterLabel()}` : '';
+      const reactionSuffix = state.usedReactionDuringVideo ? ' • Reaksi Aktif' : '';
       const fileName = `MyJepret_VID_${getStamp()}.${ext}`;
       const record = {
         id: `vid_${Date.now()}`,
@@ -4312,7 +4307,7 @@
         isMotion: false,
         isPureVideo: true,
         badgeText: 'VID',
-        metaText: `Video MyJepret 9:16 FHD (${ext.toUpperCase()})${filterSuffix} • ${(blob.size / (1024 * 1024)).toFixed(2)} MB`
+        metaText: `Video MyJepret (${ext.toUpperCase()})${reactionSuffix}${filterSuffix} • ${(blob.size / (1024 * 1024)).toFixed(2)} MB`
       };
 
       await saveMediaToLocalGallery(record);
@@ -4333,7 +4328,8 @@
       dom.videoTimerText.textContent = `${mins}:${secs}`;
     }, 1000);
 
-    state.mediaRecorder.start();
+    // Timeslice 1000ms (1 detik) agar penulisan chunk ke memori stabil & UI tetap responsif
+    state.mediaRecorder.start(1000);
   }
 
   function stopVideoRecording() {
@@ -4349,10 +4345,13 @@
     if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
       state.mediaRecorder.stop();
     }
+    if (state.cameraMode === 'portrait') {
+      startPortraitPreviewLoop();
+    }
   }
 
   async function handlePhotoOrPortraitCapture() {
-    if (state.isCapturing) return;
+    if (state.isCapturing || state.isRecordingVideo) return;
     dom.flashPickerTray.classList.add('hidden');
     closeFilterPicker();
     closeTimerPicker();
@@ -4553,7 +4552,7 @@
       playLiveClipOnce();
     } else {
       dom.btnPlayLivePreview.classList.add('hidden');
-      dom.previewHintText.classList.add('hidden');
+      dom.previewHintText.classList.remove('hidden');
       dom.previewLiveVideo.removeAttribute('src');
       dom.previewLiveVideo.classList.remove('playing');
     }
