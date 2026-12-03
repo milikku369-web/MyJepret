@@ -874,6 +874,7 @@ body {
   justify-content: center;
   cursor: pointer;
   pointer-events: auto;
+  touch-action: manipulation;
   transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
 }
 
