@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 7 Filter + Auto-Save Config
+   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 8 Reaksi Gestur + 7 Filter + Auto-Save Config
    ========================================================================== */
 
 (() => {
@@ -15,6 +15,8 @@
   const MEDIAPIPE_WASM_BASE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
   const SELFIE_SEGMENTER_MODEL_URL =
     'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
+  const GESTURE_RECOGNIZER_MODEL_URL =
+    'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 
   const PORTRAIT_LIGHTING_MODES = [
     { id: 'natural', label: 'CAHAYA ALAMI' },
@@ -70,6 +72,7 @@
     btnFilter: document.getElementById('btnFilter'),
     filterPickerTray: document.getElementById('filterPickerTray'),
     filterOptBtns: Array.from(document.querySelectorAll('.filter-opt-btn')),
+    btnReaction: document.getElementById('btnReaction'),
     videoTimerPill: document.getElementById('videoTimerPill'),
     videoTimerText: document.getElementById('videoTimerText'),
     btnPortraitAperture: document.getElementById('btnPortraitAperture'),
@@ -85,6 +88,7 @@
     viewfinderStage: document.getElementById('viewfinderStage'),
     viewfinder: document.getElementById('viewfinder'),
     portraitPreviewCanvas: document.getElementById('portraitPreviewCanvas'),
+    reactionCanvas: document.getElementById('reactionCanvas'),
     lensTransitionCanvas: document.getElementById('lensTransitionCanvas'),
     modeBlurOverlay: document.getElementById('modeBlurOverlay'),
     cameraGridOverlay: document.getElementById('cameraGridOverlay'),
@@ -97,6 +101,7 @@
     aeAfLockBadge: document.getElementById('aeAfLockBadge'),
     lensStatusBadge: document.getElementById('lensStatusBadge'),
     recBufferBadge: document.getElementById('recBufferBadge'),
+    reactionStatusBadge: document.getElementById('reactionStatusBadge'),
 
     portraitLightingDock: document.getElementById('portraitLightingDock'),
     portraitLightingLabel: document.getElementById('portraitLightingLabel'),
@@ -174,7 +179,7 @@
   microEvalCanvas.height = 16;
   const microEvalCtx = microEvalCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
-  // Kanvas offscreen untuk AI Portrait Segmentation & Bokeh Gaussian Resolusi Tinggi
+  // Kanvas offscreen untuk AI Portrait Segmentation & Reaksi Belakang Subjek
   const segMaskCanvas = document.createElement('canvas');
   segMaskCanvas.width = 128;
   segMaskCanvas.height = 128;
@@ -193,6 +198,10 @@
 
   const lightingFxCanvas = document.createElement('canvas');
   const lightingFxCtx = lightingFxCanvas.getContext('2d');
+
+  // Kanvas lapisan belakang subjek khusus untuk Reaksi (Laser Neon, Kembang Api, Awan Mendung)
+  const reactionBackLayerCanvas = document.createElement('canvas');
+  const reactionBackLayerCtx = reactionBackLayerCanvas.getContext('2d');
 
   let segImageDataCache = null;
   let audioCtx = null;
@@ -227,6 +236,27 @@
     lastSegInferTs: 0,
     hasValidPersonMask: false,
     apertureTrayHideTimer: null,
+
+    // Mode Reaksi Gestur Tangan ala iOS (8 Reaksi)
+    reactionsEnabled: false,
+    gestureRecognizer: null,
+    gestureRecognizerLoading: false,
+    gestureRecognizerReady: false,
+    reactionLoopRaf: null,
+    lastGestureInferTs: 0,
+    lastReactionFrameTs: 0,
+    gestureHoldMap: {},
+    gestureCooldownMap: {},
+    activeGestureName: null,
+    laserDimLevel: 0,
+    laserPhase: 0,
+    laserHoldUntil: 0,
+    stormHoldUntil: 0,
+    stormClouds: [],
+    rainDrops: [],
+    reactionParticles: [],
+    reactionBubbles: [],
+    fireworkRockets: [],
 
     // Kontrol Fokus & Pencahayaan
     focusCaps: {
@@ -279,6 +309,9 @@
   const portraitPreviewCtx = dom.portraitPreviewCanvas
     ? dom.portraitPreviewCanvas.getContext('2d', { alpha: true, desynchronized: true })
     : null;
+  const reactionPreviewCtx = dom.reactionCanvas
+    ? dom.reactionCanvas.getContext('2d', { alpha: true, desynchronized: true })
+    : null;
   const videoRecordCtx = dom.videoRecordCanvas
     ? dom.videoRecordCanvas.getContext('2d', { alpha: false, desynchronized: true })
     : null;
@@ -304,6 +337,11 @@
     dom.recBufferBadge.classList.toggle('hidden', !showLive);
   }
 
+  function updateReactionBadgePill() {
+    if (!dom.reactionStatusBadge) return;
+    dom.reactionStatusBadge.classList.toggle('hidden', !state.reactionsEnabled);
+  }
+
   // --------------------------------------------------------------------------
   // 0A. Filter Warna (7 Pilihan) & Komposisi Filter Visual
   // --------------------------------------------------------------------------
@@ -323,6 +361,11 @@
       const brightness = (1 + state.exposureBias * 0.45).toFixed(3);
       const contrast = (1 + Math.abs(state.exposureBias) * 0.05).toFixed(3);
       parts.push(`brightness(${brightness}) contrast(${contrast})`);
+    }
+    if (state.reactionsEnabled && state.laserDimLevel > 0.01) {
+      const dimBright = (1 - state.laserDimLevel * 0.54).toFixed(3);
+      const dimContrast = (1 + state.laserDimLevel * 0.14).toFixed(3);
+      parts.push(`brightness(${dimBright}) contrast(${dimContrast})`);
     }
     const colorCss = getActiveColorFilterCss();
     if (colorCss) parts.push(colorCss);
@@ -356,7 +399,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0B. Sistem Simpan Konfigurasi Lengkap (Live Photo, Rasio, Filter, Flash, dll.)
+  // 0B. Sistem Simpan Konfigurasi Lengkap (Reaksi, Live Photo, Rasio, Filter, dll.)
   // --------------------------------------------------------------------------
   function applyAspectRatioUI(ratio, { persist = true } = {}) {
     const validRatio = VALID_RATIOS.includes(ratio) ? ratio : '3:4';
@@ -380,19 +423,37 @@
     if (persist) saveCameraSettings();
   }
 
+  function applyReactionToggleUI(enabled, { persist = true } = {}) {
+    state.reactionsEnabled = Boolean(enabled);
+    if (dom.btnReaction) {
+      dom.btnReaction.classList.toggle('active', state.reactionsEnabled);
+      dom.btnReaction.setAttribute('aria-pressed', String(state.reactionsEnabled));
+    }
+    updateReactionBadgePill();
+
+    if (state.reactionsEnabled) {
+      startReactionEngineLoop();
+    } else {
+      stopReactionEngineLoop();
+    }
+
+    if (persist) saveCameraSettings();
+  }
+
   function loadCameraSettings() {
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
 
-        // Pengaturan modal
         if (typeof parsed.mirrorSelfie === 'boolean') state.settings.mirrorSelfie = parsed.mirrorSelfie;
         if (typeof parsed.haptic === 'boolean') state.settings.haptic = parsed.haptic;
         if (typeof parsed.shutterSound === 'boolean') state.settings.shutterSound = parsed.shutterSound;
         if (typeof parsed.grid === 'boolean') state.settings.grid = parsed.grid;
 
-        // Konfigurasi utama kamera (Live Photo, Rasio, Filter, Flash, Timer, Potret, Mode)
+        if (typeof parsed.reactionsEnabled === 'boolean') {
+          state.reactionsEnabled = parsed.reactionsEnabled;
+        }
         if (typeof parsed.liveEnabled === 'boolean') {
           state.liveEnabled = parsed.liveEnabled;
         }
@@ -429,6 +490,7 @@
         haptic: state.settings.haptic,
         shutterSound: state.settings.shutterSound,
         grid: state.settings.grid,
+        reactionsEnabled: state.reactionsEnabled,
         liveEnabled: state.liveEnabled,
         aspectRatio: state.aspectRatio,
         activeFilter: state.activeFilter,
@@ -1431,7 +1493,7 @@
 
       const areaRatio = solidPersonPixels / totalPixels;
       const avgConf = solidPersonPixels > 0 ? highConfSum / solidPersonPixels : 0;
-      if (areaRatio < 0.12 || areaRatio > 0.88 || avgConf < 0.78) {
+      if (areaRatio < 0.08 || areaRatio > 0.90 || avgConf < 0.74) {
         state.hasValidPersonMask = false;
         return false;
       }
@@ -1860,6 +1922,979 @@
   }
 
   // --------------------------------------------------------------------------
+  // 0G. Mesin 8 Reaksi Gestur Tangan Real-Time Ala iOS
+  // --------------------------------------------------------------------------
+  async function ensureGestureRecognizerLoaded() {
+    if (state.gestureRecognizerReady && state.gestureRecognizer) return true;
+    if (state.gestureRecognizerLoading) return false;
+
+    const mp = window.__MyJepretMediaPipe;
+    if (!mp || !mp.GestureRecognizer || !mp.FilesetResolver) return false;
+
+    state.gestureRecognizerLoading = true;
+    try {
+      const vision = await mp.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_BASE);
+      state.gestureRecognizer = await mp.GestureRecognizer.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: GESTURE_RECOGNIZER_MODEL_URL,
+          delegate: 'GPU'
+        },
+        runningMode: 'VIDEO',
+        numHands: 2,
+        minHandDetectionConfidence: 0.55,
+        minHandPresenceConfidence: 0.55,
+        minTrackingConfidence: 0.55
+      });
+      state.gestureRecognizerReady = true;
+      return true;
+    } catch {
+      state.gestureRecognizerReady = false;
+      return false;
+    } finally {
+      state.gestureRecognizerLoading = false;
+    }
+  }
+
+  function hasAnyActiveReactionEffects(now = performance.now()) {
+    return (
+      state.laserDimLevel > 0.01 ||
+      now < state.laserHoldUntil ||
+      now < state.stormHoldUntil ||
+      state.stormClouds.length > 0 ||
+      state.rainDrops.length > 0 ||
+      state.reactionParticles.length > 0 ||
+      state.reactionBubbles.length > 0 ||
+      state.fireworkRockets.length > 0
+    );
+  }
+
+  function clearAllReactionEffects() {
+    state.gestureHoldMap = {};
+    state.gestureCooldownMap = {};
+    state.activeGestureName = null;
+    state.laserDimLevel = 0;
+    state.laserHoldUntil = 0;
+    state.stormHoldUntil = 0;
+    state.stormClouds = [];
+    state.rainDrops = [];
+    state.reactionParticles = [];
+    state.reactionBubbles = [];
+    state.fireworkRockets = [];
+    applyExposureVisualFilter();
+    if (dom.reactionCanvas && reactionPreviewCtx) {
+      reactionPreviewCtx.clearRect(0, 0, dom.reactionCanvas.width, dom.reactionCanvas.height);
+      dom.reactionCanvas.classList.add('hidden');
+    }
+  }
+
+  // Klasifikasi pose tangan (termasuk Metal/Rock 🤘 dan Heart 🫶 dari landmark jari)
+  function classifySingleHandPose(landmarks, mpCategory) {
+    if (!landmarks || landmarks.length < 21) return mpCategory || 'None';
+
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const wrist = landmarks[0];
+
+    const indexExt = dist(landmarks[8], wrist) > dist(landmarks[6], wrist) * 1.14;
+    const middleExt = dist(landmarks[12], wrist) > dist(landmarks[10], wrist) * 1.14;
+    const ringExt = dist(landmarks[16], wrist) > dist(landmarks[14], wrist) * 1.14;
+    const pinkyExt = dist(landmarks[20], wrist) > dist(landmarks[18], wrist) * 1.14;
+
+    // Deteksi Metal/Rock (🤘: telunjuk & kelingking terbuka, tengah & manis terlipat)
+    if (indexExt && pinkyExt && !middleExt && !ringExt) {
+      return 'Rock_On';
+    }
+
+    if (mpCategory === 'Victory' || (indexExt && middleExt && !ringExt && !pinkyExt)) {
+      return 'Victory';
+    }
+
+    if (mpCategory === 'Thumb_Up' || mpCategory === 'Thumb_Down') {
+      return mpCategory;
+    }
+
+    if (mpCategory === 'ILoveYou') {
+      return 'Rock_On';
+    }
+
+    return mpCategory || 'None';
+  }
+
+  // Deteksi 🫶 Gestur Hati 2 Tangan (ujung telunjuk & jempol dua tangan saling bertemu)
+  function detectTwoHandHeartPose(landmarksList) {
+    if (!landmarksList || landmarksList.length < 2) return null;
+    const h1 = landmarksList[0];
+    const h2 = landmarksList[1];
+    if (!h1 || !h2 || h1.length < 21 || h2.length < 21) return null;
+
+    const palmSpan1 = Math.hypot(h1[0].x - h1[9].x, h1[0].y - h1[9].y) || 0.12;
+    const palmSpan2 = Math.hypot(h2[0].x - h2[9].x, h2[0].y - h2[9].y) || 0.12;
+    const avgScale = (palmSpan1 + palmSpan2) * 0.5;
+
+    const indexTipDist = Math.hypot(h1[8].x - h2[8].x, h1[8].y - h2[8].y);
+    const thumbTipDist = Math.hypot(h1[4].x - h2[4].x, h1[4].y - h2[4].y);
+    const wristDist = Math.hypot(h1[0].x - h2[0].x, h1[0].y - h2[0].y);
+
+    if (
+      indexTipDist < avgScale * 0.85 &&
+      thumbTipDist < avgScale * 0.90 &&
+      wristDist > avgScale * 0.75
+    ) {
+      const cx = (h1[8].x + h2[8].x + h1[4].x + h2[4].x) * 0.25;
+      const cy = (h1[8].y + h2[8].y + h1[4].y + h2[4].y) * 0.25;
+      return { x: cx, y: cy };
+    }
+    return null;
+  }
+
+  function mapVideoNormToDisplayNorm(nx, ny) {
+    const vid = dom.viewfinder;
+    const stage = dom.viewfinderStage;
+    if (!vid || !stage || !vid.videoWidth || !vid.videoHeight) {
+      return { x: isFrontCameraActive() ? 1 - nx : nx, y: ny };
+    }
+
+    const srcW = vid.videoWidth;
+    const srcH = vid.videoHeight;
+    const stageW = stage.clientWidth || 3;
+    const stageH = stage.clientHeight || 4;
+    const targetAspect = stageW / stageH;
+    const sourceAspect = srcW / srcH;
+
+    let sx = 0, sy = 0, sw = 1, sh = 1;
+    if (sourceAspect > targetAspect) {
+      sw = targetAspect / sourceAspect;
+      sx = (1 - sw) * 0.5;
+    } else {
+      sh = sourceAspect / targetAspect;
+      sy = (1 - sh) * 0.5;
+    }
+
+    const cropFactor = Math.max(1, state.digitalCropZoom);
+    if (cropFactor > 1.01) {
+      const zSw = sw / cropFactor;
+      const zSh = sh / cropFactor;
+      sx += (sw - zSw) * 0.5;
+      sy += (sh - zSh) * 0.5;
+      sw = zSw;
+      sh = zSh;
+    }
+
+    let mappedX = (nx - sx) / sw;
+    const mappedY = (ny - sy) / sh;
+    if (isFrontCameraActive()) {
+      mappedX = 1 - mappedX;
+    }
+    return {
+      x: Math.max(0.05, Math.min(0.95, mappedX)),
+      y: Math.max(0.05, Math.min(0.95, mappedY))
+    };
+  }
+
+  // Generator Partikel & Efek untuk Masing-Masing dari 8 Reaksi Gestur
+  function spawnBalloonsEffect() {
+    const colors = ['#ff3b30', '#ff9500', '#ffcc0a', '#34c759', '#007aff', '#af52de', '#ff2d55'];
+    for (let i = 0; i < 14; i++) {
+      state.reactionParticles.push({
+        kind: 'balloon',
+        x: 0.08 + Math.random() * 0.84,
+        y: 1.06 + Math.random() * 0.35,
+        vx: (Math.random() - 0.5) * 0.06,
+        vy: -(0.22 + Math.random() * 0.14),
+        radius: 0.042 + Math.random() * 0.018,
+        color: colors[i % colors.length],
+        wobblePhase: Math.random() * Math.PI * 2,
+        wobbleSpeed: 2.2 + Math.random() * 1.4,
+        life: 0,
+        maxLife: 4.4 + Math.random() * 1.2
+      });
+    }
+  }
+
+  function spawnConfettiEffect() {
+    const colors = ['#ff3b30', '#ffd60a', '#34c759', '#0a84ff', '#ff2d55', '#bf5af2', '#ff9f0a', '#64d2ff'];
+    for (let i = 0; i < 72; i++) {
+      state.reactionParticles.push({
+        kind: 'confetti',
+        x: Math.random(),
+        y: -0.05 - Math.random() * 0.45,
+        vx: (Math.random() - 0.5) * 0.18,
+        vy: 0.18 + Math.random() * 0.24,
+        w: 0.016 + Math.random() * 0.012,
+        h: 0.009 + Math.random() * 0.008,
+        color: colors[i % colors.length],
+        rot: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() - 0.5) * 9,
+        flipPhase: Math.random() * Math.PI * 2,
+        flipSpeed: 5 + Math.random() * 6,
+        swayPhase: Math.random() * Math.PI * 2,
+        life: 0,
+        maxLife: 4.2 + Math.random() * 1.4
+      });
+    }
+  }
+
+  function spawnHearts3DEffect(originNorm) {
+    const ox = originNorm ? originNorm.x : 0.5;
+    const oy = originNorm ? originNorm.y : 0.55;
+    for (let i = 0; i < 24; i++) {
+      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.7;
+      const speed = 0.14 + Math.random() * 0.24;
+      state.reactionParticles.push({
+        kind: 'heart3d',
+        x: ox + (Math.random() - 0.5) * 0.08,
+        y: oy + (Math.random() - 0.5) * 0.08,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 0.08,
+        size: 0.032 + Math.random() * 0.026,
+        rot: (Math.random() - 0.5) * 0.5,
+        rotSpeed: (Math.random() - 0.5) * 1.4,
+        wobblePhase: Math.random() * Math.PI * 2,
+        hueShift: (Math.random() - 0.5) * 14,
+        life: 0,
+        maxLife: 3.2 + Math.random() * 1.1
+      });
+    }
+  }
+
+  function spawnThumbBubbleEffect(isUp, handNorm) {
+    // Muncul di samping kepala/atas tangan dengan ekor gelembung pikiran seperti video iOS
+    const hx = handNorm ? handNorm.x : 0.65;
+    const hy = handNorm ? handNorm.y : 0.5;
+    const placeRight = hx >= 0.45;
+    const targetX = placeRight ? 0.74 : 0.26;
+    const targetY = Math.max(0.20, Math.min(0.42, hy - 0.18));
+
+    state.reactionBubbles = [
+      {
+        isUp,
+        x: targetX,
+        y: targetY,
+        side: placeRight ? 1 : -1,
+        life: 0,
+        maxLife: 2.7
+      }
+    ];
+  }
+
+  function spawnFireworksEffect() {
+    const palettes = [
+      ['#ffd60a', '#ff9f0a', '#ffffff'],
+      ['#ff2d55', '#ff6482', '#ffd60a'],
+      ['#30d158', '#64d2ff', '#ffffff'],
+      ['#bf5af2', '#5e5ce6', '#ff375f']
+    ];
+    for (let i = 0; i < 6; i++) {
+      state.fireworkRockets.push({
+        x: 0.2 + Math.random() * 0.6,
+        y: 0.88,
+        targetY: 0.18 + Math.random() * 0.30,
+        vy: -(0.72 + Math.random() * 0.25),
+        delay: i * 0.28,
+        exploded: false,
+        colors: palettes[i % palettes.length]
+      });
+    }
+  }
+
+  function triggerStormRainEffect(now) {
+    state.stormHoldUntil = now + 3800;
+    if (state.stormClouds.length === 0) {
+      state.stormClouds = [
+        { x: 0.22, y: 0.11, scale: 1.05, speed: 0.014 },
+        { x: 0.52, y: 0.09, scale: 1.25, speed: -0.011 },
+        { x: 0.80, y: 0.12, scale: 1.0, speed: 0.012 }
+      ];
+    }
+  }
+
+  function triggerReactionByGesture(gestureKey, handAnchors, now) {
+    const cooldownMs =
+      gestureKey === 'Rock_On' || gestureKey === 'Two_Thumb_Down' ? 450 : 1800;
+    const lastTrig = state.gestureCooldownMap[gestureKey] || 0;
+    if (now - lastTrig < cooldownMs) return;
+
+    state.gestureCooldownMap[gestureKey] = now;
+    if (gestureKey !== 'Rock_On') {
+      triggerHaptic(14);
+    }
+
+    switch (gestureKey) {
+      case 'One_Victory':
+        spawnBalloonsEffect();
+        break;
+      case 'Two_Victory':
+        spawnConfettiEffect();
+        break;
+      case 'Two_Hand_Heart':
+        spawnHearts3DEffect(handAnchors[0]);
+        break;
+      case 'Rock_On':
+        state.laserHoldUntil = now + 950;
+        break;
+      case 'One_Thumb_Up':
+        spawnThumbBubbleEffect(true, handAnchors[0]);
+        break;
+      case 'Two_Thumb_Up':
+        spawnFireworksEffect();
+        break;
+      case 'One_Thumb_Down':
+        spawnThumbBubbleEffect(false, handAnchors[0]);
+        break;
+      case 'Two_Thumb_Down':
+        triggerStormRainEffect(now);
+        break;
+      default:
+        break;
+    }
+  }
+
+  function processGestureRecognitionFrame(now) {
+    if (!state.reactionsEnabled) return;
+    if (!state.gestureRecognizerReady || !state.gestureRecognizer) {
+      if (!state.gestureRecognizerLoading) ensureGestureRecognizerLoaded();
+      return;
+    }
+
+    const vid = dom.viewfinder;
+    if (!vid || vid.readyState < 2 || !vid.videoWidth) return;
+
+    let res = null;
+    try {
+      res = state.gestureRecognizer.recognizeForVideo(vid, now);
+    } catch {
+      return;
+    }
+
+    const landmarksList = (res && res.landmarks) || [];
+    const gesturesList = (res && res.gestures) || [];
+
+    let detectedKey = null;
+    let handAnchors = [];
+
+    if (landmarksList.length >= 2) {
+      const heartCenter = detectTwoHandHeartPose(landmarksList);
+      if (heartCenter) {
+        detectedKey = 'Two_Hand_Heart';
+        handAnchors = [mapVideoNormToDisplayNorm(heartCenter.x, heartCenter.y)];
+      }
+    }
+
+    if (!detectedKey && landmarksList.length > 0) {
+      const poses = [];
+      for (let i = 0; i < landmarksList.length; i++) {
+        const topCat =
+          gesturesList[i] && gesturesList[i][0] ? gesturesList[i][0].categoryName : 'None';
+        const pose = classifySingleHandPose(landmarksList[i], topCat);
+        const anchor = mapVideoNormToDisplayNorm(landmarksList[i][9].x, landmarksList[i][9].y);
+        poses.push({ pose, anchor });
+      }
+
+      const rockCount = poses.filter((p) => p.pose === 'Rock_On').length;
+      const victoryHands = poses.filter((p) => p.pose === 'Victory');
+      const thumbUpHands = poses.filter((p) => p.pose === 'Thumb_Up');
+      const thumbDownHands = poses.filter((p) => p.pose === 'Thumb_Down');
+
+      if (rockCount >= 2) {
+        detectedKey = 'Rock_On';
+        handAnchors = poses.map((p) => p.anchor);
+      } else if (victoryHands.length >= 2) {
+        detectedKey = 'Two_Victory';
+        handAnchors = victoryHands.map((p) => p.anchor);
+      } else if (victoryHands.length === 1) {
+        detectedKey = 'One_Victory';
+        handAnchors = [victoryHands[0].anchor];
+      } else if (thumbUpHands.length >= 2) {
+        detectedKey = 'Two_Thumb_Up';
+        handAnchors = thumbUpHands.map((p) => p.anchor);
+      } else if (thumbUpHands.length === 1) {
+        detectedKey = 'One_Thumb_Up';
+        handAnchors = [thumbUpHands[0].anchor];
+      } else if (thumbDownHands.length >= 2) {
+        detectedKey = 'Two_Thumb_Down';
+        handAnchors = thumbDownHands.map((p) => p.anchor);
+      } else if (thumbDownHands.length === 1) {
+        detectedKey = 'One_Thumb_Down';
+        handAnchors = [thumbDownHands[0].anchor];
+      }
+    }
+
+    // Debounce ringan agar gestur mantap (tidak salah picu saat tangan lewat)
+    for (const k of Object.keys(state.gestureHoldMap)) {
+      if (k !== detectedKey) {
+        state.gestureHoldMap[k] = 0;
+      }
+    }
+
+    if (detectedKey) {
+      state.gestureHoldMap[detectedKey] = (state.gestureHoldMap[detectedKey] || 0) + 1;
+      const requiredFrames = detectedKey === 'Rock_On' ? 2 : 3;
+      if (state.gestureHoldMap[detectedKey] >= requiredFrames) {
+        state.activeGestureName = detectedKey;
+        triggerReactionByGesture(detectedKey, handAnchors, now);
+      }
+    } else {
+      state.activeGestureName = null;
+    }
+
+    // Jika laser (🤘🤘) atau awan hujan (👎👎) aktif, update mask segmentasi subjek agar muncul di belakang badan
+    const needBackSegmentation =
+      now < state.laserHoldUntil ||
+      state.laserDimLevel > 0.05 ||
+      now < state.stormHoldUntil ||
+      state.fireworkRockets.length > 0 ||
+      state.reactionParticles.some((p) => p.kind === 'firework');
+
+    if (needBackSegmentation && state.cameraMode !== 'portrait') {
+      if (!state.segmenterReady && !state.segmenterLoading) {
+        ensurePortraitSegmenterLoaded();
+      } else if (state.segmenterReady && now - state.lastSegInferTs >= 65) {
+        state.lastSegInferTs = now;
+        updateSegmentationMaskFromVideo(now);
+      }
+    }
+  }
+
+  function stepReactionPhysics(dt, now) {
+    // 1. Transisi penggelapan ruangan & laser neon (🤘🤘)
+    const laserActive = now < state.laserHoldUntil;
+    const targetDim = laserActive ? 1.0 : 0.0;
+    const prevDim = state.laserDimLevel;
+    state.laserDimLevel += (targetDim - state.laserDimLevel) * Math.min(1, dt * 6.5);
+    if (state.laserDimLevel < 0.005) state.laserDimLevel = 0;
+    if (Math.abs(state.laserDimLevel - prevDim) > 0.008) {
+      applyExposureVisualFilter();
+    }
+    state.laserPhase += dt * 2.3;
+
+    // 2. Awan mendung & hujan deras (👎👎)
+    const stormActive = now < state.stormHoldUntil;
+    if (stormActive) {
+      for (let i = 0; i < 6; i++) {
+        state.rainDrops.push({
+          x: 0.06 + Math.random() * 0.88,
+          y: 0.14 + Math.random() * 0.06,
+          vy: 0.95 + Math.random() * 0.45,
+          len: 0.035 + Math.random() * 0.025,
+          alpha: 0.45 + Math.random() * 0.35
+        });
+      }
+    }
+
+    for (let i = state.stormClouds.length - 1; i >= 0; i--) {
+      const c = state.stormClouds[i];
+      c.x += c.speed * dt;
+      if (!stormActive) {
+        c.y -= 0.12 * dt;
+        if (c.y < -0.25) state.stormClouds.splice(i, 1);
+      }
+    }
+
+    for (let i = state.rainDrops.length - 1; i >= 0; i--) {
+      const r = state.rainDrops[i];
+      r.y += r.vy * dt;
+      r.x -= 0.04 * dt;
+      if (r.y > 1.08) state.rainDrops.splice(i, 1);
+    }
+
+    // 3. Roket & ledakan kembang api (👍👍)
+    for (let i = state.fireworkRockets.length - 1; i >= 0; i--) {
+      const rk = state.fireworkRockets[i];
+      if (rk.delay > 0) {
+        rk.delay -= dt;
+        continue;
+      }
+      rk.y += rk.vy * dt;
+      if (rk.y <= rk.targetY) {
+        for (let p = 0; p < 44; p++) {
+          const ang = (Math.PI * 2 * p) / 44 + (Math.random() - 0.5) * 0.15;
+          const spd = 0.12 + Math.random() * 0.32;
+          state.reactionParticles.push({
+            kind: 'firework',
+            x: rk.x,
+            y: rk.y,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            color: rk.colors[p % rk.colors.length],
+            size: 0.007 + Math.random() * 0.005,
+            life: 0,
+            maxLife: 1.35 + Math.random() * 0.45
+          });
+        }
+        state.fireworkRockets.splice(i, 1);
+      }
+    }
+
+    // 4. Partikel aktif (Balon, Konfeti, Hati 3D, Kembang Api)
+    for (let i = state.reactionParticles.length - 1; i >= 0; i--) {
+      const p = state.reactionParticles[i];
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        state.reactionParticles.splice(i, 1);
+        continue;
+      }
+
+      if (p.kind === 'balloon') {
+        p.wobblePhase += p.wobbleSpeed * dt;
+        p.x += (p.vx + Math.sin(p.wobblePhase) * 0.035) * dt;
+        p.y += p.vy * dt;
+      } else if (p.kind === 'confetti') {
+        p.swayPhase += 3.2 * dt;
+        p.rot += p.rotSpeed * dt;
+        p.flipPhase += p.flipSpeed * dt;
+        p.x += (p.vx + Math.sin(p.swayPhase) * 0.07) * dt;
+        p.y += p.vy * dt;
+      } else if (p.kind === 'heart3d') {
+        p.wobblePhase += 3.0 * dt;
+        p.vx *= Math.pow(0.25, dt);
+        p.vy += (-0.16 - p.vy) * Math.min(1, dt * 2.5);
+        p.x += (p.vx + Math.sin(p.wobblePhase) * 0.045) * dt;
+        p.y += p.vy * dt;
+        p.rot += p.rotSpeed * dt;
+      } else if (p.kind === 'firework') {
+        p.vx *= Math.pow(0.18, dt);
+        p.vy = p.vy * Math.pow(0.18, dt) + 0.16 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+    }
+
+    // 5. Gelembung pikiran jempol (👍 / 👎)
+    for (let i = state.reactionBubbles.length - 1; i >= 0; i--) {
+      const b = state.reactionBubbles[i];
+      b.life += dt;
+      if (b.life >= b.maxLife) {
+        state.reactionBubbles.splice(i, 1);
+      }
+    }
+  }
+
+  // Gambar sorotan sinar laser neon multi-warna ala video iOS (🤘🤘)
+  function drawLaserBeamsLayer(ctx, tw, th) {
+    if (state.laserDimLevel <= 0.01) return;
+    const alpha = Math.min(1, state.laserDimLevel * 1.15);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    const beamSpecs = [
+      { ox: 0.14, oy: 0.92, baseAngle: -0.78, sweep: 0.34, speed: 1.3, color: 'rgba(255, 45, 135, ' },
+      { ox: 0.86, oy: 0.92, baseAngle: -2.36, sweep: 0.34, speed: 1.5, color: 'rgba(255, 145, 20, ' },
+      { ox: 0.24, oy: 0.95, baseAngle: -1.05, sweep: 0.28, speed: 1.8, color: 'rgba(50, 235, 120, ' },
+      { ox: 0.76, oy: 0.95, baseAngle: -2.08, sweep: 0.28, speed: 1.2, color: 'rgba(255, 65, 175, ' },
+      { ox: 0.50, oy: 0.96, baseAngle: -1.57, sweep: 0.42, speed: 1.6, color: 'rgba(255, 180, 45, ' }
+    ];
+
+    const beamLen = Math.hypot(tw, th) * 1.15;
+
+    for (let i = 0; i < beamSpecs.length; i++) {
+      const b = beamSpecs[i];
+      const ang = b.baseAngle + Math.sin(state.laserPhase * b.speed + i * 1.4) * b.sweep;
+      const sx = b.ox * tw;
+      const sy = b.oy * th;
+      const ex = sx + Math.cos(ang) * beamLen;
+      const ey = sy + Math.sin(ang) * beamLen;
+
+      const perpX = -Math.sin(ang);
+      const perpY = Math.cos(ang);
+      const halfSpread = tw * 0.085;
+
+      const grad = ctx.createLinearGradient(sx, sy, ex, ey);
+      grad.addColorStop(0.0, `${b.color}${(0.85 * alpha).toFixed(2)})`);
+      grad.addColorStop(0.45, `${b.color}${(0.42 * alpha).toFixed(2)})`);
+      grad.addColorStop(1.0, `${b.color}0)`);
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(sx - perpX * 4, sy - perpY * 4);
+      ctx.lineTo(sx + perpX * 4, sy + perpY * 4);
+      ctx.lineTo(ex + perpX * halfSpread, ey + perpY * halfSpread);
+      ctx.lineTo(ex - perpX * halfSpread, ey - perpY * halfSpread);
+      ctx.closePath();
+      ctx.fill();
+
+      // Inti garis laser tajam di tengah berkas cahaya
+      ctx.strokeStyle = `${b.color}${(0.75 * alpha).toFixed(2)})`;
+      ctx.lineWidth = Math.max(1.5, tw * 0.004);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // Gambar awan mendung & hujan deras (👎👎)
+  function drawStormCloudsAndRain(ctx, tw, th) {
+    if (state.stormClouds.length === 0 && state.rainDrops.length === 0) return;
+
+    ctx.save();
+    // Rintik hujan
+    ctx.strokeStyle = 'rgba(175, 215, 255, 0.72)';
+    ctx.lineWidth = Math.max(1.4, tw * 0.0035);
+    ctx.lineCap = 'round';
+    for (const r of state.rainDrops) {
+      const rx = r.x * tw;
+      const ry = r.y * th;
+      ctx.globalAlpha = r.alpha;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - r.len * tw * 0.14, ry + r.len * th);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Awan mendung berlapis
+    for (const c of state.stormClouds) {
+      const cx = c.x * tw;
+      const cy = c.y * th;
+      const rBase = tw * 0.14 * c.scale;
+
+      const grad = ctx.createRadialGradient(cx, cy - rBase * 0.3, rBase * 0.2, cx, cy, rBase * 1.9);
+      grad.addColorStop(0, 'rgba(95, 102, 114, 0.95)');
+      grad.addColorStop(0.65, 'rgba(54, 58, 68, 0.92)');
+      grad.addColorStop(1, 'rgba(34, 37, 44, 0)');
+
+      ctx.fillStyle = grad;
+      const puffs = [
+        [0, 0, 1.0],
+        [-0.85, 0.15, 0.78],
+        [0.85, 0.15, 0.80],
+        [-0.42, -0.32, 0.72],
+        [0.42, -0.30, 0.75]
+      ];
+      for (const [ox, oy, m] of puffs) {
+        ctx.beginPath();
+        ctx.arc(cx + ox * rBase, cy + oy * rBase, rBase * m, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Gambar Hati Merah 3D Mengilap (🫶)
+  function drawGlossy3DHeart(ctx, x, y, sizePx, rot, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+
+    const s = sizePx;
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.32);
+    ctx.bezierCurveTo(-s * 0.65, -s * 0.25, -s * 1.15, s * 0.35, 0, s * 1.12);
+    ctx.bezierCurveTo(s * 1.15, s * 0.35, s * 0.65, -s * 0.25, 0, s * 0.32);
+    ctx.closePath();
+
+    const grad = ctx.createRadialGradient(-s * 0.25, s * 0.15, s * 0.08, 0, s * 0.45, s * 1.15);
+    grad.addColorStop(0.0, '#ff8598');
+    grad.addColorStop(0.32, '#ff2d55');
+    grad.addColorStop(0.80, '#c7002b');
+    grad.addColorStop(1.0, '#7a0018');
+
+    ctx.shadowColor = 'rgba(180, 0, 35, 0.45)';
+    ctx.shadowBlur = s * 0.35;
+    ctx.shadowOffsetY = s * 0.14;
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Kilau specular 3D di sisi kiri atas hati
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+    ctx.beginPath();
+    ctx.ellipse(-s * 0.34, s * 0.16, s * 0.16, s * 0.08, -0.55, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // Gambar Gelembung Pikiran Kaca Transparan + Jempol (👍 / 👎) seperti di video iOS
+  function drawThoughtThumbBubble(ctx, tw, th, b) {
+    const progress = b.life / b.maxLife;
+    let scale = 1;
+    let alpha = 1;
+    if (progress < 0.12) {
+      const t = progress / 0.12;
+      scale = 0.3 + 0.78 * Math.sin((t * Math.PI) / 2);
+      alpha = t;
+    } else if (progress > 0.82) {
+      const t = (1 - progress) / 0.18;
+      scale = 0.85 + 0.15 * t;
+      alpha = Math.max(0, t);
+    }
+
+    const bx = b.x * tw;
+    const by = b.y * th;
+    const rMain = tw * 0.115;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // 2 lingkaran kecil ekor gelembung pikiran di sudut bawah
+    const tailDir = -b.side;
+    const t1x = bx + tailDir * rMain * 0.82;
+    const t1y = by + rMain * 0.92;
+    const t2x = bx + tailDir * rMain * 1.16;
+    const t2y = by + rMain * 1.32;
+
+    const drawGlassCircle = (cx, cy, rad) => {
+      const g = ctx.createRadialGradient(cx - rad * 0.3, cy - rad * 0.35, rad * 0.1, cx, cy, rad);
+      g.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
+      g.addColorStop(0.55, 'rgba(235, 240, 248, 0.34)');
+      g.addColorStop(1, 'rgba(200, 210, 225, 0.48)');
+      ctx.fillStyle = g;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.lineWidth = Math.max(1.5, rad * 0.045);
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    };
+
+    drawGlassCircle(t2x, t2y, rMain * 0.16 * scale);
+    drawGlassCircle(t1x, t1y, rMain * 0.28 * scale);
+
+    ctx.translate(bx, by);
+    ctx.scale(scale, scale);
+    drawGlassCircle(0, 0, rMain);
+
+    // Ikon Jempol di tengah gelembung
+    ctx.font = `${Math.round(rMain * 1.05)}px "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(b.isUp ? '👍' : '👎', 0, rMain * 0.05);
+
+    ctx.restore();
+  }
+
+  // Render Seluruh Lapisan Reaksi (Belakang Subjek + Depan Subjek) ke Kanvas Mana Pun
+  function renderReactionEffectsToCanvas(targetCanvas, targetCtx, isMirroredView) {
+    if (!state.reactionsEnabled && !hasAnyActiveReactionEffects()) return false;
+    const tw = targetCanvas.width;
+    const th = targetCanvas.height;
+    if (!tw || !th) return false;
+
+    const hasBackLayer =
+      state.laserDimLevel > 0.01 ||
+      state.stormClouds.length > 0 ||
+      state.rainDrops.length > 0 ||
+      state.fireworkRockets.length > 0 ||
+      state.reactionParticles.some((p) => p.kind === 'firework');
+
+    // A. Lapisan Belakang Subjek (Laser Neon, Awan Mendung, Kembang Api)
+    if (hasBackLayer) {
+      if (reactionBackLayerCanvas.width !== tw || reactionBackLayerCanvas.height !== th) {
+        reactionBackLayerCanvas.width = tw;
+        reactionBackLayerCanvas.height = th;
+      }
+      reactionBackLayerCtx.save();
+      reactionBackLayerCtx.globalCompositeOperation = 'source-over';
+      reactionBackLayerCtx.clearRect(0, 0, tw, th);
+
+      drawLaserBeamsLayer(reactionBackLayerCtx, tw, th);
+      drawStormCloudsAndRain(reactionBackLayerCtx, tw, th);
+
+      // Roket & percikan kembang api
+      for (const rk of state.fireworkRockets) {
+        if (rk.delay > 0) continue;
+        reactionBackLayerCtx.fillStyle = '#fff5cc';
+        reactionBackLayerCtx.beginPath();
+        reactionBackLayerCtx.arc(rk.x * tw, rk.y * th, Math.max(2.5, tw * 0.006), 0, Math.PI * 2);
+        reactionBackLayerCtx.fill();
+      }
+      for (const p of state.reactionParticles) {
+        if (p.kind !== 'firework') continue;
+        const alpha = Math.max(0, 1 - p.life / p.maxLife);
+        reactionBackLayerCtx.save();
+        reactionBackLayerCtx.globalCompositeOperation = 'lighter';
+        reactionBackLayerCtx.globalAlpha = alpha;
+        reactionBackLayerCtx.fillStyle = p.color;
+        reactionBackLayerCtx.beginPath();
+        reactionBackLayerCtx.arc(p.x * tw, p.y * th, p.size * tw, 0, Math.PI * 2);
+        reactionBackLayerCtx.fill();
+        reactionBackLayerCtx.restore();
+      }
+
+      // Potong area badan subjek agar laser/awan/kembang api berada di BELAKANG subjek
+      const vid = dom.viewfinder;
+      if (state.hasValidPersonMask && segFeatherCanvas.width && vid && vid.videoWidth && vid.videoHeight) {
+        const srcW = vid.videoWidth;
+        const srcH = vid.videoHeight;
+        const targetAspect = tw / th;
+        const sourceAspect = srcW / srcH;
+
+        let sx = 0, sy = 0, sw = srcW, sh = srcH;
+        if (sourceAspect > targetAspect) {
+          sw = Math.round(srcH * targetAspect);
+          sx = Math.round((srcW - sw) / 2);
+        } else {
+          sh = Math.round(srcW / targetAspect);
+          sy = Math.round((srcH - sh) / 2);
+        }
+
+        const cropFactor = Math.max(1, state.digitalCropZoom);
+        if (cropFactor > 1.01) {
+          const zSw = Math.round(sw / cropFactor);
+          const zSh = Math.round(sh / cropFactor);
+          sx += Math.round((sw - zSw) / 2);
+          sy += Math.round((sh - zSh) / 2);
+          sw = zSw;
+          sh = zSh;
+        }
+
+        const scaleX = segFeatherCanvas.width / srcW;
+        const scaleY = segFeatherCanvas.height / srcH;
+
+        reactionBackLayerCtx.save();
+        reactionBackLayerCtx.globalCompositeOperation = 'destination-out';
+        if (isMirroredView) {
+          reactionBackLayerCtx.translate(tw, 0);
+          reactionBackLayerCtx.scale(-1, 1);
+        }
+        reactionBackLayerCtx.drawImage(
+          segFeatherCanvas,
+          sx * scaleX,
+          sy * scaleY,
+          sw * scaleX,
+          sh * scaleY,
+          0,
+          0,
+          tw,
+          th
+        );
+        reactionBackLayerCtx.restore();
+      } else if (state.laserDimLevel > 0.01) {
+        // Fallback siluet tengah halus bila segmenter belum siap
+        const fx = 0.5 * tw;
+        const fy = 0.54 * th;
+        const rIn = Math.min(tw, th) * 0.16;
+        const rOut = Math.min(tw, th) * 0.36;
+        reactionBackLayerCtx.save();
+        reactionBackLayerCtx.globalCompositeOperation = 'destination-out';
+        const g = reactionBackLayerCtx.createRadialGradient(fx, fy, rIn, fx, fy, rOut);
+        g.addColorStop(0, 'rgba(0,0,0,0.88)');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        reactionBackLayerCtx.fillStyle = g;
+        reactionBackLayerCtx.beginPath();
+        reactionBackLayerCtx.arc(fx, fy, rOut, 0, Math.PI * 2);
+        reactionBackLayerCtx.fill();
+        reactionBackLayerCtx.restore();
+      }
+
+      reactionBackLayerCtx.restore();
+      targetCtx.drawImage(reactionBackLayerCanvas, 0, 0, tw, th);
+    }
+
+    // B. Lapisan Depan Subjek (Konfeti, Balon, Hati 3D, Gelembung Jempol)
+    for (const p of state.reactionParticles) {
+      if (p.kind === 'firework') continue;
+      const progress = p.life / p.maxLife;
+      const alpha = progress > 0.82 ? Math.max(0, (1 - progress) / 0.18) : 1;
+      const px = p.x * tw;
+      const py = p.y * th;
+
+      if (p.kind === 'balloon') {
+        const rad = p.radius * tw;
+        targetCtx.save();
+        targetCtx.globalAlpha = alpha * 0.94;
+        // Tali balon
+        targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+        targetCtx.lineWidth = 1.3;
+        targetCtx.beginPath();
+        targetCtx.moveTo(px, py + rad * 1.18);
+        targetCtx.quadraticCurveTo(px + Math.sin(p.wobblePhase) * 8, py + rad * 1.85, px, py + rad * 2.4);
+        targetCtx.stroke();
+
+        // Badan balon 3D
+        const bg = targetCtx.createRadialGradient(px - rad * 0.3, py - rad * 0.35, rad * 0.1, px, py, rad * 1.25);
+        bg.addColorStop(0, '#ffffff');
+        bg.addColorStop(0.24, p.color);
+        bg.addColorStop(1, '#111114');
+        targetCtx.fillStyle = bg;
+        targetCtx.beginPath();
+        targetCtx.ellipse(px, py, rad * 0.92, rad * 1.16, 0, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.restore();
+      } else if (p.kind === 'confetti') {
+        const cw = p.w * tw;
+        const ch = p.h * tw * Math.max(0.22, Math.abs(Math.cos(p.flipPhase)));
+        targetCtx.save();
+        targetCtx.globalAlpha = alpha;
+        targetCtx.translate(px, py);
+        targetCtx.rotate(p.rot);
+        targetCtx.fillStyle = p.color;
+        targetCtx.fillRect(-cw * 0.5, -ch * 0.5, cw, ch);
+        targetCtx.restore();
+      } else if (p.kind === 'heart3d') {
+        drawGlossy3DHeart(targetCtx, px, py, p.size * tw, p.rot, alpha);
+      }
+    }
+
+    for (const b of state.reactionBubbles) {
+      drawThoughtThumbBubble(targetCtx, tw, th, b);
+    }
+
+    return true;
+  }
+
+  function startReactionEngineLoop() {
+    if (state.reactionLoopRaf !== null) return;
+    ensureGestureRecognizerLoaded();
+    ensurePortraitSegmenterLoaded();
+    state.lastReactionFrameTs = performance.now();
+
+    const loop = (now) => {
+      if (!state.reactionsEnabled && !hasAnyActiveReactionEffects(now)) {
+        stopReactionEngineLoop();
+        return;
+      }
+
+      const dt = Math.min(0.08, Math.max(0.008, (now - state.lastReactionFrameTs) / 1000));
+      state.lastReactionFrameTs = now;
+
+      if (state.reactionsEnabled && now - state.lastGestureInferTs >= 75) {
+        state.lastGestureInferTs = now;
+        processGestureRecognitionFrame(now);
+      }
+
+      stepReactionPhysics(dt, now);
+
+      const stage = dom.viewfinderStage;
+      const canvas = dom.reactionCanvas;
+      if (stage && canvas && reactionPreviewCtx) {
+        const activeVisuals = hasAnyActiveReactionEffects(now);
+        if (activeVisuals) {
+          const maxSide = 720;
+          const ratio = (stage.clientWidth || 3) / (stage.clientHeight || 4);
+          const tw = ratio >= 1 ? maxSide : Math.round(maxSide * ratio);
+          const th = ratio < 1 ? maxSide : Math.round(maxSide / ratio);
+          if (canvas.width !== tw || canvas.height !== th) {
+            canvas.width = Math.max(240, tw);
+            canvas.height = Math.max(240, th);
+          }
+          reactionPreviewCtx.clearRect(0, 0, canvas.width, canvas.height);
+          renderReactionEffectsToCanvas(canvas, reactionPreviewCtx, isFrontCameraActive());
+          canvas.classList.remove('hidden');
+        } else {
+          canvas.classList.add('hidden');
+        }
+      }
+
+      state.reactionLoopRaf = requestAnimationFrame(loop);
+    };
+
+    state.reactionLoopRaf = requestAnimationFrame(loop);
+  }
+
+  function stopReactionEngineLoop() {
+    if (state.reactionLoopRaf !== null) {
+      cancelAnimationFrame(state.reactionLoopRaf);
+      state.reactionLoopRaf = null;
+    }
+    clearAllReactionEffects();
+  }
+
+  // --------------------------------------------------------------------------
   // 1. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2) + Lurus Tengah Shutter
   // --------------------------------------------------------------------------
   function triggerModeBlurTransition() {
@@ -1992,7 +3027,7 @@
     return lumaSum / 256;
   }
 
-  function drawCroppedVideoFrame(targetCanvas, targetCtx, applyPortraitVignette = false) {
+  function drawCroppedVideoFrame(targetCanvas, targetCtx, applyPortraitVignette = false, includeReactions = false) {
     const vid = dom.viewfinder;
     if (!vid || vid.readyState < 2 || !vid.videoWidth || !vid.videoHeight) return false;
 
@@ -2036,6 +3071,10 @@
     targetCtx.drawImage(vid, sx, sy, sw, sh, 0, 0, tw, th);
     targetCtx.restore();
 
+    if (includeReactions && (state.reactionsEnabled || hasAnyActiveReactionEffects())) {
+      renderReactionEffectsToCanvas(targetCanvas, targetCtx, shouldMirrorSavedSelfie());
+    }
+
     if (applyPortraitVignette) {
       const grad = targetCtx.createRadialGradient(
         tw / 2, th / 2, tw * 0.28,
@@ -2055,9 +3094,13 @@
       if (state.segmenterReady) {
         updateSegmentationMaskFromVideo(performance.now());
       }
-      return renderPortraitBokehToCanvas(targetCanvas, targetCtx, { includeVignette: true });
+      const ok = renderPortraitBokehToCanvas(targetCanvas, targetCtx, { includeVignette: true });
+      if (ok && (state.reactionsEnabled || hasAnyActiveReactionEffects())) {
+        renderReactionEffectsToCanvas(targetCanvas, targetCtx, shouldMirrorSavedSelfie());
+      }
+      return ok;
     }
-    return drawCroppedVideoFrame(targetCanvas, targetCtx, false);
+    return drawCroppedVideoFrame(targetCanvas, targetCtx, false, true);
   }
 
   // --------------------------------------------------------------------------
@@ -2408,6 +3451,7 @@
     updateZoomUI(state.currentZoom);
     updateFlashButtonAvailability();
     updateLiveBadgePill();
+    updateReactionBadgePill();
     applyExposureVisualFilter();
 
     if (state.isRecordingVideo && state.flashMode === 'on' && !dom.btnFlash.disabled) {
@@ -2416,6 +3460,10 @@
 
     if (state.cameraMode === 'portrait') {
       startPortraitPreviewLoop();
+    }
+
+    if (state.reactionsEnabled) {
+      startReactionEngineLoop();
     }
 
     return true;
@@ -2581,7 +3629,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Live Photo Recorder (Sinkron Rasio/Mirror/Potret Lighting/Filter)
+  // 5. Live Photo Recorder (Sinkron Rasio/Mirror/Potret/Reaksi/Filter)
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     if (isFrontCameraActive()) {
@@ -2618,6 +3666,8 @@
       isFrontCameraActive() ||
       state.digitalCropZoom > 1.02 ||
       isPortrait ||
+      state.reactionsEnabled ||
+      hasAnyActiveReactionEffects() ||
       state.activeFilter !== 'none' ||
       (!state.focusCaps.exposureRange && Math.abs(state.exposureBias) >= 0.02);
     let targetStream = state.stream;
@@ -2778,7 +3828,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Perekaman VIDEO Ringan (Sinkron Lensa 0.6x <-> 1x + Smart Frame Sync + Filter)
+  // 6. Perekaman VIDEO Ringan (Sinkron Lensa 0.6x <-> 1x + Reaksi Gestur + Filter)
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -2795,6 +3845,8 @@
 
     if (
       !canSwitchPhysicalRearLens &&
+      !state.reactionsEnabled &&
+      !hasAnyActiveReactionEffects() &&
       typeof window.MediaStreamTrackProcessor === 'function' &&
       typeof window.MediaStreamTrackGenerator === 'function' &&
       !isFrontCameraActive() &&
@@ -2854,15 +3906,14 @@
     const recCanvas = dom.videoRecordCanvas;
     recCanvas.width = vidSize.width;
     recCanvas.height = vidSize.height;
-    drawCroppedVideoFrame(recCanvas, videoRecordCtx, false);
+    drawCroppedVideoFrame(recCanvas, videoRecordCtx, false, true);
 
     const canvasStream = recCanvas.captureStream(30);
     const canvasTrack = canvasStream.getVideoTracks()[0];
     let active = true;
 
-    const vid = dom.viewfinder;
     const renderLatestVideoFrame = () => {
-      if (!drawCroppedVideoFrame(recCanvas, videoRecordCtx, false)) {
+      if (!drawCroppedVideoFrame(recCanvas, videoRecordCtx, false, true)) {
         const transCanvas = dom.lensTransitionCanvas;
         if (transCanvas && transCanvas.classList.contains('active') && transCanvas.width > 0 && transCanvas.height > 0) {
           const srcW = transCanvas.width;
@@ -2975,7 +4026,7 @@
       const vidSize = getAlignedCaptureSize('9:16');
       dom.bufferCanvas.width = vidSize.width;
       dom.bufferCanvas.height = vidSize.height;
-      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, false);
+      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, false, true);
       const thumbDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.92);
       const compactThumbUrl = createCompactThumbnailFromCanvas(dom.bufferCanvas) || thumbDataUrl;
 
@@ -3351,10 +4402,24 @@
   // --------------------------------------------------------------------------
   function bindEvents() {
     window.addEventListener('myjepret-mediapipe-ready', () => {
-      if (state.cameraMode === 'portrait') {
+      if (state.cameraMode === 'portrait' || state.reactionsEnabled) {
         ensurePortraitSegmenterLoaded();
       }
+      if (state.reactionsEnabled) {
+        ensureGestureRecognizerLoaded();
+      }
     });
+
+    if (dom.btnReaction) {
+      dom.btnReaction.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerHaptic(12);
+        dom.flashPickerTray.classList.add('hidden');
+        closeFilterPicker();
+        closeTimerPicker();
+        applyReactionToggleUI(!state.reactionsEnabled);
+      });
+    }
 
     dom.plItems.forEach((item) => {
       item.addEventListener('click', (e) => {
@@ -3451,80 +4516,72 @@
     let vfLongPressTriggered = false;
     let isDraggingExposure = false;
     let exposureDragStartY = 0;
-    let exposureDragStartBias = 0;
+    let exposureStartBias = 0;
 
-    const getTouchDistance = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    const clearVfLongPress = () => {
+      if (vfLongPressTimer) {
+        clearTimeout(vfLongPressTimer);
+        vfLongPressTimer = null;
+      }
+    };
 
     dom.viewfinderStage.addEventListener('touchstart', (e) => {
-      clearTimeout(vfLongPressTimer);
-      vfLongPressTriggered = false;
-      isDraggingExposure = false;
+      if (e.target && e.target.closest('#btnFocusLockToggle')) return;
+      if (e.target && e.target.closest('#portraitLightingDock')) return;
 
       if (e.touches.length === 2) {
+        clearVfLongPress();
         wasPinching = true;
-        initialPinchDist = getTouchDistance(e.touches[0], e.touches[1]);
+        isDraggingExposure = false;
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        initialPinchDist = Math.hypot(dx, dy);
         initialPinchZoom = state.currentZoom;
         revealZoomSliderTemporarily();
       } else if (e.touches.length === 1) {
         wasPinching = false;
-        const t = e.touches[0];
-        touchStartX = t.clientX;
-        touchStartY = t.clientY;
-        exposureDragStartY = t.clientY;
-        exposureDragStartBias = state.exposureBias;
+        vfLongPressTriggered = false;
+        isDraggingExposure = false;
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        exposureDragStartY = touchStartY;
+        exposureStartBias = state.exposureBias;
 
-        if (
-          !e.target.closest('button') &&
-          !e.target.closest('#zoomSliderTray') &&
-          !e.target.closest('#flashPickerTray') &&
-          !e.target.closest('#filterPickerTray') &&
-          !e.target.closest('#timerPickerTray') &&
-          !e.target.closest('#portraitLightingDock')
-        ) {
-          vfLongPressTimer = setTimeout(() => {
-            vfLongPressTriggered = true;
-            triggerTapFocusAt(t.clientX, t.clientY, { lock: true });
-          }, 520);
-        }
+        clearVfLongPress();
+        vfLongPressTimer = setTimeout(() => {
+          vfLongPressTriggered = true;
+          triggerTapFocusAt(touchStartX, touchStartY, { lock: true });
+        }, 560);
       }
     }, { passive: true });
 
     dom.viewfinderStage.addEventListener('touchmove', (e) => {
       if (e.touches.length === 2 && initialPinchDist > 0) {
-        clearTimeout(vfLongPressTimer);
-        const curDist = getTouchDistance(e.touches[0], e.touches[1]);
-        const ratio = curDist / initialPinchDist;
-        const nextZoom = initialPinchZoom * ratio;
-        setZoomLevel(nextZoom, { animated: false, showSlider: true });
-        return;
-      }
-
-      if (e.touches.length === 1 && !wasPinching) {
-        const t = e.touches[0];
-        const dx = t.clientX - touchStartX;
-        const dy = t.clientY - touchStartY;
-
-        if (Math.hypot(dx, dy) > 10) {
-          clearTimeout(vfLongPressTimer);
+        clearVfLongPress();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        const targetZoom = initialPinchZoom * (dist / initialPinchDist);
+        setZoomLevel(targetZoom, { animated: false, showSlider: true });
+      } else if (e.touches.length === 1 && !wasPinching) {
+        const dx = e.touches[0].clientX - touchStartX;
+        const dy = e.touches[0].clientY - touchStartY;
+        if (Math.hypot(dx, dy) > 12) {
+          clearVfLongPress();
         }
 
-        if (state.focusVisible && !vfLongPressTriggered && Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+        if (state.focusVisible && Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx) * 1.4) {
           isDraggingExposure = true;
           clearFocusTimers();
           dom.focusRing.classList.remove('dimmed');
-          const deltaBias = -(t.clientY - exposureDragStartY) / 140;
-          applyExposureBias(exposureDragStartBias + deltaBias);
+          const deltaBias = -(e.touches[0].clientY - exposureDragStartY) / 145;
+          applyExposureBias(exposureStartBias + deltaBias);
         }
       }
     }, { passive: true });
 
     dom.viewfinderStage.addEventListener('touchend', (e) => {
-      clearTimeout(vfLongPressTimer);
-
-      if (wasPinching) {
-        if (e.touches.length === 0) wasPinching = false;
-        return;
-      }
+      clearVfLongPress();
 
       if (isDraggingExposure) {
         isDraggingExposure = false;
@@ -3533,72 +4590,86 @@
       }
 
       if (vfLongPressTriggered) {
+        vfLongPressTriggered = false;
         return;
       }
 
-      if (state.isRecordingVideo) return;
+      if (!wasPinching && e.changedTouches && e.changedTouches.length === 1) {
+        const endX = e.changedTouches[0].clientX;
+        const endY = e.changedTouches[0].clientY;
+        const dx = endX - touchStartX;
+        const dy = endY - touchStartY;
+
+        if (!state.isRecordingVideo && Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          const order = ['portrait', 'photo', 'video'];
+          const cur = order.indexOf(state.cameraMode);
+          if (dx < 0 && cur < order.length - 1) {
+            triggerHaptic(10);
+            switchCameraMode(order[cur + 1]);
+          } else if (dx > 0 && cur > 0) {
+            triggerHaptic(10);
+            switchCameraMode(order[cur - 1]);
+          }
+          return;
+        }
+
+        if (Math.hypot(dx, dy) < 12) {
+          if (!dom.flashPickerTray.classList.contains('hidden')) {
+            dom.flashPickerTray.classList.add('hidden');
+            return;
+          }
+          if (dom.filterPickerTray && !dom.filterPickerTray.classList.contains('hidden')) {
+            closeFilterPicker();
+            return;
+          }
+          if (dom.timerPickerTray && !dom.timerPickerTray.classList.contains('hidden')) {
+            closeTimerPicker();
+            return;
+          }
+          triggerTapFocusAt(endX, endY, { lock: false });
+        }
+      }
+      initialPinchDist = 0;
+    });
+
+    dom.viewfinderStage.addEventListener('click', (e) => {
+      if (e.target && e.target.closest('#btnFocusLockToggle')) return;
       if (e.target && e.target.closest('#portraitLightingDock')) return;
-      if (!e.changedTouches || e.changedTouches.length !== 1) return;
-      const dx = e.changedTouches[0].clientX - touchStartX;
-      if (Math.abs(dx) < 46) return;
-
-      const order = ['portrait', 'photo', 'video'];
-      const curIdx = order.indexOf(state.cameraMode);
-      if (dx < 0 && curIdx < order.length - 1) {
-        triggerHaptic(10);
-        switchCameraMode(order[curIdx + 1]);
-      } else if (dx > 0 && curIdx > 0) {
-        triggerHaptic(10);
-        switchCameraMode(order[curIdx - 1]);
+      if (e.detail === 0) return;
+      if (!dom.flashPickerTray.classList.contains('hidden')) {
+        dom.flashPickerTray.classList.add('hidden');
+        return;
       }
-    }, { passive: true });
-
-    let modeTouchX = 0;
-    dom.modeCarousel.addEventListener('touchstart', (e) => {
-      if (e.touches.length === 1) modeTouchX = e.touches[0].clientX;
-    }, { passive: true });
-    dom.modeCarousel.addEventListener('touchend', (e) => {
-      if (state.isRecordingVideo) return;
-      if (e.changedTouches.length !== 1) return;
-      const dx = e.changedTouches[0].clientX - modeTouchX;
-      if (Math.abs(dx) < 36) return;
-      const order = ['portrait', 'photo', 'video'];
-      const curIdx = order.indexOf(state.cameraMode);
-      if (dx < 0 && curIdx < order.length - 1) {
-        triggerHaptic(10);
-        switchCameraMode(order[curIdx + 1]);
-      } else if (dx > 0 && curIdx > 0) {
-        triggerHaptic(10);
-        switchCameraMode(order[curIdx - 1]);
+      if (dom.filterPickerTray && !dom.filterPickerTray.classList.contains('hidden')) {
+        closeFilterPicker();
+        return;
       }
-    }, { passive: true });
+      if (dom.timerPickerTray && !dom.timerPickerTray.classList.contains('hidden')) {
+        closeTimerPicker();
+        return;
+      }
+      if (!state.focusVisible) {
+        triggerTapFocusAt(e.clientX, e.clientY, { lock: false });
+      }
+    });
 
     dom.zoomRangeInput.addEventListener('input', (e) => {
-      const val = parseFloat(e.target.value);
-      setZoomLevel(val, { animated: false, showSlider: true });
+      setZoomLevel(parseFloat(e.target.value), { animated: false, showSlider: true });
     });
-
-    let dockHoldTimer = null;
-    dom.iosLensDock.addEventListener('pointerdown', () => {
-      dockHoldTimer = setTimeout(() => revealZoomSliderTemporarily(), 260);
-    });
-    dom.iosLensDock.addEventListener('pointerup', () => clearTimeout(dockHoldTimer));
-    dom.iosLensDock.addEventListener('pointerleave', () => clearTimeout(dockHoldTimer));
 
     dom.btnLens06.addEventListener('click', () => {
-      if (!hasUltrawideSupport()) return;
-      triggerHaptic(10);
-      setZoomLevel(0.6, { animated: true, showSlider: false });
+      if (hasUltrawideSupport()) {
+        triggerHaptic(10);
+        setZoomLevel(0.6, { animated: true, showSlider: true });
+      }
     });
-
     dom.btnLens10.addEventListener('click', () => {
       triggerHaptic(10);
-      setZoomLevel(1.0, { animated: true, showSlider: false });
+      setZoomLevel(1.0, { animated: true, showSlider: true });
     });
-
     dom.btnLens20.addEventListener('click', () => {
       triggerHaptic(10);
-      setZoomLevel(2.0, { animated: true, showSlider: false });
+      setZoomLevel(2.0, { animated: true, showSlider: true });
     });
 
     dom.btnFlash.addEventListener('click', (e) => {
@@ -3613,83 +4684,132 @@
     dom.flashOptBtns.forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        triggerHaptic(10);
         const chosen = btn.dataset.flashVal;
-        if (chosen) {
-          setFlashModeUI(chosen);
-        }
+        if (!chosen) return;
+        triggerHaptic(12);
+        setFlashModeUI(chosen);
         dom.flashPickerTray.classList.add('hidden');
+        if (state.isRecordingVideo && !dom.btnFlash.disabled) {
+          setTorch(chosen === 'on');
+        }
       });
     });
 
-    if (dom.btnFilter && dom.filterPickerTray) {
+    if (dom.btnFilter) {
       dom.btnFilter.addEventListener('click', (e) => {
         e.stopPropagation();
         triggerHaptic(10);
         dom.flashPickerTray.classList.add('hidden');
         closeTimerPicker();
-        dom.filterPickerTray.classList.toggle('hidden');
-      });
-
-      dom.filterOptBtns.forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          triggerHaptic(10);
-          const chosenFilter = btn.dataset.filterVal;
-          if (chosenFilter) {
-            setColorFilterUI(chosenFilter);
-          }
-          closeFilterPicker();
-        });
+        if (dom.filterPickerTray) {
+          dom.filterPickerTray.classList.toggle('hidden');
+        }
       });
     }
 
-    if (dom.btnTimer && dom.timerPickerTray) {
+    dom.filterOptBtns.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const chosenFilter = btn.dataset.filterVal;
+        if (!chosenFilter) return;
+        triggerHaptic(12);
+        setColorFilterUI(chosenFilter);
+        closeFilterPicker();
+      });
+    });
+
+    if (dom.btnTimer) {
       dom.btnTimer.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (state.cameraMode === 'video') return;
+        if (state.isRecordingVideo || state.cameraMode === 'video') return;
         triggerHaptic(10);
         dom.flashPickerTray.classList.add('hidden');
         closeFilterPicker();
-        dom.timerPickerTray.classList.toggle('hidden');
-      });
-
-      dom.timerOptBtns.forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          triggerHaptic(10);
-          const chosenSec = Number(btn.dataset.timerVal);
-          if (!Number.isNaN(chosenSec)) {
-            setTimerSecondsUI(chosenSec);
-          }
-          closeTimerPicker();
-        });
+        if (dom.timerPickerTray) {
+          dom.timerPickerTray.classList.toggle('hidden');
+        }
       });
     }
 
+    dom.timerOptBtns.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const chosenSec = Number(btn.dataset.timerVal) || 0;
+        triggerHaptic(12);
+        setTimerSecondsUI(chosenSec);
+        closeTimerPicker();
+      });
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!dom.flashPickerTray.classList.contains('hidden')) {
+        if (!dom.flashPickerTray.contains(e.target) && e.target !== dom.btnFlash) {
+          dom.flashPickerTray.classList.add('hidden');
+        }
+      }
+      if (dom.filterPickerTray && !dom.filterPickerTray.classList.contains('hidden')) {
+        if (!dom.filterPickerTray.contains(e.target) && e.target !== dom.btnFilter) {
+          closeFilterPicker();
+        }
+      }
+      if (dom.timerPickerTray && !dom.timerPickerTray.classList.contains('hidden')) {
+        if (!dom.timerPickerTray.contains(e.target) && e.target !== dom.btnTimer) {
+          closeTimerPicker();
+        }
+      }
+    });
+
     dom.btnLiveToggle.addEventListener('click', () => {
+      if (state.cameraMode === 'video' || state.isRecordingVideo) return;
       triggerHaptic(10);
       applyLiveToggleUI(!state.liveEnabled);
     });
 
     dom.btnRatio.addEventListener('click', () => {
+      if (state.cameraMode === 'video' || state.isRecordingVideo) return;
       triggerHaptic(10);
-      const next = VALID_RATIOS[(VALID_RATIOS.indexOf(state.aspectRatio) + 1) % VALID_RATIOS.length];
+      const order = ['3:4', '1:1', '9:16'];
+      const next = order[(order.indexOf(state.aspectRatio) + 1) % order.length];
       applyAspectRatioUI(next);
     });
 
-    dom.btnSettings.addEventListener('click', (e) => {
-      e.stopPropagation();
+    dom.btnFlipCamera.addEventListener('click', async () => {
+      if (state.isRecordingVideo || state.isCapturing) return;
+      if (state.isCountdownRunning) cancelCountdownTimer();
+      triggerHaptic(14);
+      dom.flashPickerTray.classList.add('hidden');
+      closeFilterPicker();
+      closeTimerPicker();
+      state.facingMode = isFrontCameraActive() ? 'environment' : 'user';
+      await startCamera({ targetZoom: 1.0 });
+    });
+
+    dom.btnShutter.addEventListener('click', () => {
+      if (state.cameraMode === 'video') {
+        if (state.isRecordingVideo) stopVideoRecording();
+        else startVideoRecording();
+      } else if (state.isCountdownRunning) {
+        triggerHaptic(12);
+        cancelCountdownTimer();
+      } else if (state.timerSeconds > 0) {
+        startCountdownBeforeCapture(state.timerSeconds);
+      } else {
+        handlePhotoOrPortraitCapture();
+      }
+    });
+
+    dom.btnSettings.addEventListener('click', () => {
       if (state.isRecordingVideo) return;
       triggerHaptic(10);
       dom.flashPickerTray.classList.add('hidden');
       closeFilterPicker();
       closeTimerPicker();
+      syncCameraSettingsUI();
       dom.settingsModal.classList.remove('hidden');
     });
 
     dom.btnCloseSettings.addEventListener('click', () => {
-      triggerHaptic(10);
+      triggerHaptic(8);
       dom.settingsModal.classList.add('hidden');
     });
 
@@ -3699,149 +4819,55 @@
       }
     });
 
-    if (dom.toggleMirrorSelfie) {
-      dom.toggleMirrorSelfie.addEventListener('change', (e) => {
-        state.settings.mirrorSelfie = Boolean(e.target.checked);
-        triggerHaptic(10);
-        saveCameraSettings();
-        applySmoothZoom(state.currentZoom);
-      });
-    }
-
-    if (dom.toggleHaptic) {
-      dom.toggleHaptic.addEventListener('change', (e) => {
-        state.settings.haptic = Boolean(e.target.checked);
-        saveCameraSettings();
-        if (state.settings.haptic) triggerHaptic(15);
-      });
-    }
-
-    if (dom.toggleShutterSound) {
-      dom.toggleShutterSound.addEventListener('change', (e) => {
-        state.settings.shutterSound = Boolean(e.target.checked);
-        triggerHaptic(10);
-        saveCameraSettings();
-        if (state.settings.shutterSound) playShutterAudioEffect('photo');
-      });
-    }
-
-    if (dom.toggleGrid) {
-      dom.toggleGrid.addEventListener('change', (e) => {
-        state.settings.grid = Boolean(e.target.checked);
-        triggerHaptic(10);
-        saveCameraSettings();
-      });
-    }
-
-    dom.btnFlipCamera.addEventListener('click', async () => {
-      if (state.isRecordingVideo) return;
-      if (state.isCountdownRunning) cancelCountdownTimer();
-      triggerHaptic(12);
-      dom.flashPickerTray.classList.add('hidden');
-      closeFilterPicker();
-      closeTimerPicker();
-      state.facingMode = isFrontCameraActive() ? 'environment' : 'user';
-      await startCamera({
-        deviceId: state.facingMode === 'environment' ? state.mainRearDeviceId : null,
-        targetZoom: 1.0
-      });
-    });
-
-    dom.viewfinderStage.addEventListener('click', (e) => {
-      if (!dom.flashPickerTray.classList.contains('hidden') && !e.target.closest('#flashPickerTray')) {
-        dom.flashPickerTray.classList.add('hidden');
-        return;
-      }
-      if (dom.filterPickerTray && !dom.filterPickerTray.classList.contains('hidden') && !e.target.closest('#filterPickerTray')) {
-        closeFilterPicker();
-        return;
-      }
-      if (dom.timerPickerTray && !dom.timerPickerTray.classList.contains('hidden') && !e.target.closest('#timerPickerTray')) {
-        closeTimerPicker();
-        return;
-      }
-      if (vfLongPressTriggered) {
-        vfLongPressTriggered = false;
-        return;
-      }
-      if (
-        e.target.closest('button') ||
-        e.target.closest('#zoomSliderTray') ||
-        e.target.closest('#flashPickerTray') ||
-        e.target.closest('#filterPickerTray') ||
-        e.target.closest('#timerPickerTray') ||
-        e.target.closest('#portraitLightingDock')
-      ) {
-        return;
-      }
-      triggerTapFocusAt(e.clientX, e.clientY, { lock: false });
-    });
-
-    dom.btnShutter.addEventListener('click', () => {
-      dom.flashPickerTray.classList.add('hidden');
-      closeFilterPicker();
-      closeTimerPicker();
-
-      if (state.cameraMode === 'video') {
-        if (state.isRecordingVideo) stopVideoRecording();
-        else startVideoRecording();
-        return;
-      }
-
-      if (state.isCountdownRunning) {
-        cancelCountdownTimer();
-        triggerHaptic(14);
-        return;
-      }
-
-      if (state.timerSeconds > 0) {
-        startCountdownBeforeCapture(state.timerSeconds);
-      } else {
-        handlePhotoOrPortraitCapture();
-      }
-    });
-
-    dom.btnRetryCamera.addEventListener('click', () => {
+    dom.toggleMirrorSelfie.addEventListener('change', () => {
+      state.settings.mirrorSelfie = dom.toggleMirrorSelfie.checked;
       triggerHaptic(10);
-      localStorage.removeItem(LENS_PROFILE_KEY);
-      state.savedProfile = null;
-      state.mainRearDeviceId = null;
-      state.ultrawideDeviceId = null;
-      state.hasUltrawide = false;
-      startCamera({ targetZoom: 1.0 });
+      saveCameraSettings();
+    });
+
+    dom.toggleHaptic.addEventListener('change', () => {
+      state.settings.haptic = dom.toggleHaptic.checked;
+      if (state.settings.haptic) triggerHaptic(14);
+      saveCameraSettings();
+    });
+
+    dom.toggleShutterSound.addEventListener('change', () => {
+      state.settings.shutterSound = dom.toggleShutterSound.checked;
+      triggerHaptic(10);
+      if (state.settings.shutterSound) playShutterAudioEffect('photo');
+      saveCameraSettings();
+    });
+
+    dom.toggleGrid.addEventListener('change', () => {
+      state.settings.grid = dom.toggleGrid.checked;
+      triggerHaptic(10);
+      saveCameraSettings();
     });
 
     dom.btnLastPhoto.addEventListener('click', () => {
-      if (state.isRecordingVideo || state.isCapturing) return;
-      if (state.isCountdownRunning) cancelCountdownTimer();
+      if (state.isRecordingVideo) return;
       triggerHaptic(10);
-      stopCurrentStream();
-      dom.previewModal.classList.remove('hidden');
-      switchPreviewTab('gallery');
+      if (state.galleryItems.length > 0) {
+        openSingleItemPreview(state.activeItem || state.galleryItems[0]);
+      } else {
+        switchPreviewTab('gallery');
+        dom.previewModal.classList.remove('hidden');
+      }
     });
 
     dom.tabSingleView.addEventListener('click', () => {
-      triggerHaptic(10);
-      if (state.activeItem) openSingleItemPreview(state.activeItem);
+      if (state.activeItem) switchPreviewTab('single');
     });
 
     dom.tabGalleryGrid.addEventListener('click', () => {
-      triggerHaptic(10);
+      dom.previewLiveVideo.pause();
       switchPreviewTab('gallery');
     });
 
-    dom.btnClosePreview.addEventListener('click', async () => {
-      triggerHaptic(10);
+    dom.btnClosePreview.addEventListener('click', () => {
       dom.previewLiveVideo.pause();
       releaseActiveVideoUrl();
       dom.previewModal.classList.add('hidden');
-      const resumeDeviceId =
-        state.facingMode === 'environment'
-          ? state.currentZoom < 1.0 && hasUltrawideSupport() && state.ultrawideDeviceId
-            ? state.ultrawideDeviceId
-            : state.mainRearDeviceId
-          : null;
-      await startCamera({ deviceId: resumeDeviceId, targetZoom: state.currentZoom });
     });
 
     dom.btnPlayLivePreview.addEventListener('click', () => {
@@ -3849,58 +4875,65 @@
       playLiveClipOnce();
     });
 
-    dom.previewMediaBox.addEventListener('pointerdown', () => {
-      if (!state.activeItem || !state.activeItem.isMotion) return;
-      const vid = dom.previewLiveVideo;
-      vid.loop = true;
-      vid.currentTime = 0;
-      vid.play().then(() => {
-        revealVideoOnlyWhenFrameReady(vid);
-      }).catch(() => {});
+    dom.previewMediaBox.addEventListener('click', () => {
+      if (state.activeItem && state.activeItem.isMotion) {
+        playLiveClipOnce();
+      }
     });
 
-    const stopHold = () => {
-      const vid = dom.previewLiveVideo;
-      if (!state.activeItem || state.activeItem.isPureVideo || !vid.loop) return;
-      vid.pause();
-      vid.loop = false;
-      vid.classList.remove('playing');
-    };
-    dom.previewMediaBox.addEventListener('pointerup', stopHold);
-    dom.previewMediaBox.addEventListener('pointerleave', stopHold);
-
     dom.btnDeleteCurrent.addEventListener('click', () => {
-      triggerHaptic(12);
       if (state.activeItem) {
+        triggerHaptic(14);
         deleteMediaFromLocalGallery(state.activeItem.id);
       }
     });
 
     dom.btnClearAllGallery.addEventListener('click', () => {
-      triggerHaptic(14);
-      if (state.galleryItems.length > 0) {
+      if (state.galleryItems.length === 0) return;
+      if (confirm('Hapus semua foto & video yang tersimpan di galeri lokal MyJepret?')) {
+        triggerHaptic(18);
         clearAllLocalGallery();
       }
     });
 
     dom.btnDownloadJpg.addEventListener('click', downloadActiveMedia);
+    dom.btnRetryCamera.addEventListener('click', () => startCamera({ targetZoom: 1.0 }));
   }
 
-  document.addEventListener('DOMContentLoaded', async () => {
-    loadSavedLensProfile();
+  // --------------------------------------------------------------------------
+  // 9. Inisialisasi Aplikasi
+  // --------------------------------------------------------------------------
+  async function init() {
     loadCameraSettings();
-    await loadAllMediaFromLocalGallery();
+    loadSavedLensProfile();
+    bindEvents();
 
-    // Terapkan seluruh konfigurasi yang dipulihkan dari localStorage ke UI & state
+    // Terapkan seluruh konfigurasi yang tersimpan sebelum menyalakan kamera
     setFlashModeUI(state.flashMode, { persist: false });
     setColorFilterUI(state.activeFilter, { persist: false });
     setTimerSecondsUI(state.timerSeconds, { persist: false });
     applyAspectRatioUI(state.aspectRatio, { persist: false });
     applyLiveToggleUI(state.liveEnabled, { persist: false });
     setPortraitLightingMode(state.portraitLighting, { haptic: false, persist: false });
+    updatePortraitApertureUI();
     switchCameraMode(state.cameraMode, { animateBlur: false, persist: false });
 
-    bindEvents();
-    startCamera({ targetZoom: 1.0 });
-  });
+    if (state.reactionsEnabled) {
+      applyReactionToggleUI(true, { persist: false });
+    } else {
+      updateReactionBadgePill();
+    }
+
+    await Promise.all([
+      loadAllMediaFromLocalGallery(),
+      startCamera({ targetZoom: 1.0 })
+    ]);
+
+    requestAnimationFrame(() => {
+      centerActiveModeItem();
+      centerActivePortraitLightingItem();
+    });
+  }
+
+  init();
 })();
