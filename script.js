@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 8 Reaksi Gestur (Laser Lebar iOS) + 7 Filter + Auto-Save Config
+   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 8 Reaksi Gestur (Laser Lebar iOS) + 7 Filter + Auto-Save Config + Hemat Baterai Galeri
    ========================================================================== */
 
 (() => {
@@ -156,7 +156,7 @@
     toggleShutterSound: document.getElementById('toggleShutterSound'),
     toggleGrid: document.getElementById('toggleGrid'),
 
-    // Elemen Galeri Lokal (Disinkronkan tepat dengan ID di index.html)
+    // Elemen Galeri Lokal
     galleryModal: document.getElementById('galleryModal'),
     galleryBrowserView: document.getElementById('galleryBrowserView'),
     btnCloseGallery: document.getElementById('btnCloseGallery'),
@@ -270,6 +270,11 @@
     isSwitchingLens: false,
     zoomAnimRaf: null,
     zoomTrayHideTimer: null,
+
+    // Mode Hemat Baterai saat Galeri Dibuka
+    isGalleryOpen: false,
+    cameraPausedForGallery: false,
+    resumeZoomAfterGallery: 1.0,
 
     // Smart Subject + Optical Focus Depth Bokeh + Portrait Lighting
     portraitAperture: 2.8,
@@ -494,7 +499,7 @@
     }
     updateReactionBadgePill();
 
-    if (state.reactionsEnabled) {
+    if (state.reactionsEnabled && !state.isGalleryOpen) {
       startReactionEngineLoop();
     } else {
       stopReactionEngineLoop();
@@ -1968,7 +1973,7 @@
   }
 
   function startPortraitPreviewLoop() {
-    if (state.isRecordingVideo) return;
+    if (state.isRecordingVideo || state.isGalleryOpen) return;
     if (state.portraitPreviewHandle !== null) return;
     ensurePortraitSegmenterLoaded();
 
@@ -1977,7 +1982,7 @@
     state.portraitPreviewUseRvfc = useRvfc;
 
     const processFrame = (now) => {
-      if (state.cameraMode !== 'portrait' || state.isRecordingVideo) {
+      if (state.cameraMode !== 'portrait' || state.isRecordingVideo || state.isGalleryOpen) {
         stopPortraitPreviewLoop();
         return;
       }
@@ -2009,7 +2014,7 @@
         canvas.classList.remove('hidden');
       }
 
-      if (state.cameraMode === 'portrait' && !state.isRecordingVideo) {
+      if (state.cameraMode === 'portrait' && !state.isRecordingVideo && !state.isGalleryOpen) {
         if (useRvfc) {
           state.portraitPreviewHandle = vid.requestVideoFrameCallback(processFrame);
         } else {
@@ -2389,7 +2394,7 @@
   }
 
   function processGestureRecognitionFrame(now) {
-    if (!state.reactionsEnabled) return;
+    if (!state.reactionsEnabled || state.isGalleryOpen) return;
     if (!state.gestureRecognizerReady || !state.gestureRecognizer) {
       if (!state.gestureRecognizerLoading) ensureGestureRecognizerLoaded();
       return;
@@ -3142,13 +3147,14 @@
   }
 
   function startReactionEngineLoop() {
+    if (state.isGalleryOpen) return;
     if (state.reactionLoopRaf !== null) return;
     ensureGestureRecognizerLoaded();
     ensurePortraitSegmenterLoaded();
     state.lastReactionFrameTs = performance.now();
 
     const loop = (now) => {
-      if (!state.reactionsEnabled && !hasAnyActiveReactionEffects(now)) {
+      if (state.isGalleryOpen || (!state.reactionsEnabled && !hasAnyActiveReactionEffects(now))) {
         stopReactionEngineLoop();
         return;
       }
@@ -3197,6 +3203,36 @@
       state.reactionLoopRaf = null;
     }
     clearAllReactionEffects();
+  }
+
+  // --------------------------------------------------------------------------
+  // 0H. Sistem Hemat Baterai: Matikan Kamera Saat Galeri Dibuka & Nyalakan Lagi Saat Ditutup
+  // --------------------------------------------------------------------------
+  function pauseCameraForGallery() {
+    if (state.cameraPausedForGallery) return;
+    if (state.isCountdownRunning) cancelCountdownTimer();
+
+    state.isGalleryOpen = true;
+    state.cameraPausedForGallery = true;
+    state.resumeZoomAfterGallery = state.currentZoom;
+
+    if (state.zoomAnimRaf) {
+      cancelAnimationFrame(state.zoomAnimRaf);
+      state.zoomAnimRaf = null;
+    }
+    stopLensDigitAnimation();
+    stopReactionEngineLoop();
+    setTorch(false);
+    stopCurrentStream({ preserveRecordingState: false });
+  }
+
+  async function resumeCameraAfterGallery() {
+    state.isGalleryOpen = false;
+    if (!state.cameraPausedForGallery) return;
+    state.cameraPausedForGallery = false;
+
+    const zoomToRestore = state.resumeZoomAfterGallery || 1.0;
+    await startCamera({ targetZoom: zoomToRestore });
   }
 
   // --------------------------------------------------------------------------
@@ -3272,7 +3308,7 @@
       updatePortraitApertureUI();
       centerActivePortraitLightingItem();
       requestAnimationFrame(centerActivePortraitLightingItem);
-      startPortraitPreviewLoop();
+      if (!state.isGalleryOpen) startPortraitPreviewLoop();
     } else if (validMode === 'video') {
       stopPortraitPreviewLoop();
       if (dom.portraitDepthOverlay) dom.portraitDepthOverlay.classList.add('hidden');
@@ -3647,6 +3683,7 @@
   }
 
   async function startCamera({ deviceId = null, targetZoom = 1.0 } = {}) {
+    if (state.isGalleryOpen) return false;
     state.currentZoom = targetZoom;
     if (dom.cameraFallback) dom.cameraFallback.classList.add('hidden');
 
@@ -3706,6 +3743,14 @@
         if (dom.cameraFallback) dom.cameraFallback.classList.remove('hidden');
         return false;
       }
+    }
+
+    // Jika pengguna membuka galeri saat kamera sedang proses inisialisasi, langsung matikan stream-nya
+    if (state.isGalleryOpen) {
+      stream.getTracks().forEach((t) => {
+        try { t.stop(); } catch {}
+      });
+      return false;
     }
 
     state.stream = stream;
@@ -3796,11 +3841,11 @@
       setTorch(true);
     }
 
-    if (state.cameraMode === 'portrait' && !state.isRecordingVideo) {
+    if (state.cameraMode === 'portrait' && !state.isRecordingVideo && !state.isGalleryOpen) {
       startPortraitPreviewLoop();
     }
 
-    if (state.reactionsEnabled) {
+    if (state.reactionsEnabled && !state.isGalleryOpen) {
       startReactionEngineLoop();
     }
 
@@ -3856,7 +3901,7 @@
   }
 
   async function setZoomLevel(newZoom, { animated = true, showSlider = false } = {}) {
-    if (state.isSwitchingLens) return;
+    if (state.isSwitchingLens || state.isGalleryOpen) return;
     const minZoom = getMinAllowedZoom();
     const clampedZoom = Math.max(minZoom, Math.min(5.0, Math.round(newZoom * 10) / 10));
 
@@ -4420,13 +4465,13 @@
     if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
       state.mediaRecorder.stop();
     }
-    if (state.cameraMode === 'portrait') {
+    if (state.cameraMode === 'portrait' && !state.isGalleryOpen) {
       startPortraitPreviewLoop();
     }
   }
 
   async function handlePhotoOrPortraitCapture() {
-    if (state.isCapturing || state.isRecordingVideo) return;
+    if (state.isCapturing || state.isRecordingVideo || state.isGalleryOpen) return;
     if (dom.flashPickerTray) dom.flashPickerTray.classList.add('hidden');
     closeFilterPicker();
     closeTimerPicker();
@@ -4556,7 +4601,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Galeri Lokal ala iOS Photos (Disinkronkan Penuh dengan index.html)
+  // 7. Galeri Lokal ala iOS Photos (Dengan Hemat Baterai Otomatis)
   // --------------------------------------------------------------------------
   function releaseActiveVideoUrl() {
     if (state.activeVideoObjectUrl) {
@@ -4770,6 +4815,7 @@
 
   async function openSingleItemPreview(item) {
     if (!item) return;
+    pauseCameraForGallery();
     await hydrateItemBlobsFromDbIfNeeded(item);
 
     if (item.isMotion && !item.mp4Blob && item.blob) {
@@ -4917,6 +4963,7 @@
   // --------------------------------------------------------------------------
   function bindEvents() {
     window.addEventListener('myjepret-mediapipe-ready', () => {
+      if (state.isGalleryOpen) return;
       if (state.cameraMode === 'portrait' || state.reactionsEnabled) {
         ensurePortraitSegmenterLoaded();
       }
@@ -5050,7 +5097,7 @@
 
     if (dom.viewfinderStage) {
       dom.viewfinderStage.addEventListener('touchstart', (e) => {
-        if (isOverlayUiTarget(e.target)) return;
+        if (isOverlayUiTarget(e.target) || state.isGalleryOpen) return;
 
         if (e.touches.length === 2) {
           clearVfLongPress();
@@ -5079,7 +5126,7 @@
       }, { passive: true });
 
       dom.viewfinderStage.addEventListener('touchmove', (e) => {
-        if (isOverlayUiTarget(e.target)) return;
+        if (isOverlayUiTarget(e.target) || state.isGalleryOpen) return;
 
         if (e.touches.length === 2 && initialPinchDist > 0) {
           clearVfLongPress();
@@ -5107,7 +5154,7 @@
 
       dom.viewfinderStage.addEventListener('touchend', (e) => {
         clearVfLongPress();
-        if (isOverlayUiTarget(e.target)) return;
+        if (isOverlayUiTarget(e.target) || state.isGalleryOpen) return;
 
         if (isDraggingExposure) {
           isDraggingExposure = false;
@@ -5159,7 +5206,7 @@
       });
 
       dom.viewfinderStage.addEventListener('click', (e) => {
-        if (isOverlayUiTarget(e.target)) return;
+        if (isOverlayUiTarget(e.target) || state.isGalleryOpen) return;
         if (e.detail === 0) return;
         if (dom.flashPickerTray && !dom.flashPickerTray.classList.contains('hidden')) {
           dom.flashPickerTray.classList.add('hidden');
@@ -5331,7 +5378,7 @@
 
     if (dom.btnFlipCamera) {
       dom.btnFlipCamera.addEventListener('click', async () => {
-        if (state.isRecordingVideo || state.isCapturing) return;
+        if (state.isRecordingVideo || state.isCapturing || state.isGalleryOpen) return;
         if (state.isCountdownRunning) cancelCountdownTimer();
         triggerHaptic(14);
         if (dom.flashPickerTray) dom.flashPickerTray.classList.add('hidden');
@@ -5344,6 +5391,7 @@
 
     if (dom.btnShutter) {
       dom.btnShutter.addEventListener('click', () => {
+        if (state.isGalleryOpen) return;
         if (state.cameraMode === 'video') {
           if (state.isRecordingVideo) stopVideoRecording();
           else startVideoRecording();
@@ -5418,11 +5466,16 @@
       });
     }
 
-    // --- Event Galeri Lokal (Cocok dengan ID di index.html) ---
+    // --- Event Galeri Lokal (Hemat Baterai: Kamera Mati Saat Buka Galeri, Nyala Lagi Saat Ditutup) ---
     if (dom.btnLastPhoto) {
       dom.btnLastPhoto.addEventListener('click', () => {
-        if (state.isRecordingVideo) return;
+        if (state.isRecordingVideo || state.isCapturing) return;
         triggerHaptic(10);
+        if (dom.flashPickerTray) dom.flashPickerTray.classList.add('hidden');
+        closeFilterPicker();
+        closeTimerPicker();
+
+        pauseCameraForGallery();
         setGallerySelectMode(false);
         setGalleryCategoryFilter('all');
         switchGalleryScreen('browser');
@@ -5431,12 +5484,13 @@
     }
 
     if (dom.btnCloseGallery) {
-      dom.btnCloseGallery.addEventListener('click', () => {
+      dom.btnCloseGallery.addEventListener('click', async () => {
         triggerHaptic(8);
         if (dom.previewLiveVideo) dom.previewLiveVideo.pause();
         releaseActiveVideoUrl();
         setGallerySelectMode(false);
         if (dom.galleryModal) dom.galleryModal.classList.add('hidden');
+        await resumeCameraAfterGallery();
       });
     }
 
