@@ -339,10 +339,10 @@
     liveEnabled: false,
     aspectRatio: '3:4',
 
-    // Pengaturan Kamera
+    // Pengaturan Kamera (Umpan balik getar default: OFF)
     settings: {
       mirrorSelfie: true,
-      haptic: true,
+      haptic: false,
       shutterSound: true,
       grid: false
     },
