@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Hybrid ImageCapture HD (8MP–12MP) & Ringan 30FPS
+   MyJepret — Mesin Kamera iPhone UI + Hybrid HD Stabil (5MP–8MP) & Anti-Crash
    ========================================================================== */
 
 (() => {
@@ -214,7 +214,7 @@
   const bokehMidCanvas = document.createElement('canvas');
   const bokehMidCtx = bokehMidCanvas.getContext('2d', { alpha: false });
 
-  // Kanvas pemrosesan jepretan HD (hanya dialokasikan sesaat ketika shutter ditekan)
+  // Kanvas pemrosesan jepretan HD
   const portraitFgCanvas = document.createElement('canvas');
   const portraitFgCtx = portraitFgCanvas.getContext('2d');
 
@@ -257,7 +257,7 @@
     videoTrack: null,
     imageCapturer: null,
     photoCapabilities: null,
-    sensorMaxResolution: { width: 4000, height: 3000 },
+    sensorMaxResolution: { width: 2560, height: 1920 },
     facingMode: 'environment',
     currentZoom: 1.0,
     digitalCropZoom: 1.0,
@@ -266,6 +266,7 @@
     hasUltrawide: false,
     savedProfile: null,
     supportsTorch: false,
+    torchActive: false,
     supportsZoom: false,
     zoomRange: { min: 1, max: 4 },
     isSwitchingLens: false,
@@ -844,7 +845,6 @@
         tx.onerror = () => reject(tx.error);
       });
 
-      // Lepas ObjectURL HD sementara dari item lama agar RAM selalu lega
       if (state.galleryItems.length > 1) {
         for (let i = 1; i < state.galleryItems.length; i++) {
           if (state.galleryItems[i].hdObjectUrl) {
@@ -1709,7 +1709,7 @@
     }
 
     const blurStrength = getPortraitBlurFactor();
-    const midLongSide = isPreview ? 180 : 640;
+    const midLongSide = isPreview ? 180 : 540;
     const midW = tw >= th ? midLongSide : Math.max(120, Math.round(midLongSide * targetAspect));
     const midH = th > tw ? midLongSide : Math.max(120, Math.round(midLongSide / targetAspect));
 
@@ -2090,7 +2090,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0G. Mesin 8 Reaksi Gestur Tangan Real-Time Ala iOS (Hemat GPU saat Idle)
+  // 0G. Mesin 8 Reaksi Gestur Tangan Real-Time Ala iOS
   // --------------------------------------------------------------------------
   async function ensureGestureRecognizerLoaded() {
     if (state.gestureRecognizerReady && state.gestureRecognizer) return true;
@@ -3354,18 +3354,19 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Foto High-Res Asli Sensor (8 MP – 12 MP) & ImageCapture API
+  // 2. Dimensi Foto HD Stabil (5 MP – 8 MP) & Safe ImageCapture
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio, sourceWidth = 0, sourceHeight = 0) {
     if (state.cameraMode === 'video') return { width: 720, height: 1280 };
 
     const vid = dom.viewfinder;
-    const rawW = sourceWidth || (vid && vid.videoWidth) || state.sensorMaxResolution.width || 4000;
-    const rawH = sourceHeight || (vid && vid.videoHeight) || state.sensorMaxResolution.height || 3000;
+    const rawW = sourceWidth || (vid && vid.videoWidth) || 1920;
+    const rawH = sourceHeight || (vid && vid.videoHeight) || 1440;
 
-    // Gunakan sisi terpanjang penuh dari sumber (hingga 4096px / ~12 MP) agar detail super tajam
-    const baseLong = Math.max(rawW, rawH, 3264);
-    const longSide = Math.min(4096, baseLong);
+    // Target sisi terpanjang 2560px (~5 MP) atau hingga 3072px (~7.1 MP) jika dari takePhoto()
+    // Aman dari Out-Of-Memory (OOM) crash di HP Android
+    const baseLong = Math.max(rawW, rawH, 2560);
+    const longSide = Math.min(3072, baseLong);
     const align16 = (val) => Math.max(16, Math.round(val / 16) * 16);
 
     if (ratio === '1:1') {
@@ -3406,23 +3407,25 @@
     return lumaSum / 256;
   }
 
-  // Ambil foto mentah beresolusi penuh (8MP–12MP) langsung dari hardware ISP kamera via ImageCapture API
-  async function grabFullSensorPhotoBitmap() {
+  // Hanya panggil takePhoto() saat torch MATI agar hardware kamera Android tidak hang/crash
+  async function grabFullSensorPhotoBitmapSafe() {
+    if (state.torchActive || isFrontCameraActive()) return null;
     if (!state.imageCapturer || typeof state.imageCapturer.takePhoto !== 'function') return null;
+
     try {
       const photoSettings = {};
       if (state.photoCapabilities) {
         if (typeof state.photoCapabilities.imageWidth?.max === 'number') {
-          photoSettings.imageWidth = Math.min(4096, state.photoCapabilities.imageWidth.max);
+          photoSettings.imageWidth = Math.min(3264, state.photoCapabilities.imageWidth.max);
         }
         if (typeof state.photoCapabilities.imageHeight?.max === 'number') {
-          photoSettings.imageHeight = Math.min(4096, state.photoCapabilities.imageHeight.max);
+          photoSettings.imageHeight = Math.min(2448, state.photoCapabilities.imageHeight.max);
         }
       }
 
       const blob = await Promise.race([
         state.imageCapturer.takePhoto(Object.keys(photoSettings).length ? photoSettings : undefined),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('takePhoto timeout')), 1400))
+        new Promise((_, reject) => setTimeout(() => reject(new Error('takePhoto timeout')), 950))
       ]);
       if (!blob) return null;
 
@@ -3604,7 +3607,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Pembukaan Kamera Ringan untuk Preview (1600x1200 30fps) + ImageCapture 12MP
+  // 4. Pembukaan Kamera Ringan (1920x1440 / 1600x1200 30fps) + Safe ImageCapture
   // --------------------------------------------------------------------------
   function stopCurrentStream({ preserveRecordingState = false } = {}) {
     stopPortraitPreviewLoop();
@@ -3613,6 +3616,7 @@
     }
     state.imageCapturer = null;
     state.photoCapabilities = null;
+    state.torchActive = false;
 
     if (state.stream) {
       state.stream.getTracks().forEach((t) => {
@@ -3780,12 +3784,6 @@
       if (typeof capturer.getPhotoCapabilities === 'function') {
         const photoCaps = await capturer.getPhotoCapabilities();
         state.photoCapabilities = photoCaps;
-        if (photoCaps?.imageWidth?.max && photoCaps?.imageHeight?.max) {
-          state.sensorMaxResolution = {
-            width: photoCaps.imageWidth.max,
-            height: photoCaps.imageHeight.max
-          };
-        }
       }
     } catch {}
   }
@@ -3814,11 +3812,9 @@
 
     stopCurrentStream({ preserveRecordingState: state.isRecordingVideo });
 
-    // Stream preview memakai 1600x1200 (~1.9 MP) agar ringan 30fps,
-    // sementara foto akhir diambil lewat ImageCapture takePhoto() di 8MP–12MP penuh!
     const baseConstraints = {
-      width: { ideal: 1600 },
-      height: { ideal: 1200 },
+      width: { ideal: 1920 },
+      height: { ideal: 1440 },
       frameRate: { ideal: 30, max: 60 }
     };
     if (chosenDeviceId) {
@@ -3887,6 +3883,7 @@
     }
 
     state.supportsTorch = false;
+    state.torchActive = false;
     state.supportsZoom = false;
     state.focusCaps = {
       focusModes: [],
@@ -3899,9 +3896,6 @@
     if (state.videoTrack && typeof state.videoTrack.getCapabilities === 'function') {
       const caps = state.videoTrack.getCapabilities();
       state.supportsTorch = Boolean(caps.torch);
-      if (caps.width?.max && caps.height?.max) {
-        state.sensorMaxResolution = { width: caps.width.max, height: caps.height.max };
-      }
       if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
         state.supportsZoom = true;
         state.zoomRange = { min: caps.zoom.min, max: caps.zoom.max };
@@ -3937,7 +3931,6 @@
       }
     }
 
-    // Aktifkan jalur foto mentah ImageCapture untuk tangkapan HD 8MP–12MP
     initHardwareImageCapturer(state.videoTrack);
 
     const minAllowed = getMinAllowedZoom();
@@ -4132,21 +4125,24 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Live Photo Recorder (Sinkron Rasio/Mirror/Potret/Reaksi/Filter)
+  // 5. Live Photo Recorder & Flash Stabil Anti-Crash
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
+    const targetState = Boolean(enabled);
+    state.torchActive = targetState;
+
     if (isFrontCameraActive()) {
-      if (dom.retinaFlashOverlay) dom.retinaFlashOverlay.classList.toggle('active', enabled);
+      if (dom.retinaFlashOverlay) dom.retinaFlashOverlay.classList.toggle('active', targetState);
       return;
     }
     if (!state.videoTrack || !state.supportsTorch) return;
     try {
-      await state.videoTrack.applyConstraints({ advanced: [{ torch: Boolean(enabled) }] });
+      await state.videoTrack.applyConstraints({ advanced: [{ torch: targetState }] });
     } catch {}
   }
 
-  async function captureBestPeakStill(isPortrait, bestScoreSoFar) {
-    const rawBitmap = await grabFullSensorPhotoBitmap();
+  async function captureBestPeakStill(isPortrait, bestScoreSoFar, { useHardwarePhoto = false } = {}) {
+    const rawBitmap = useHardwarePhoto ? await grabFullSensorPhotoBitmapSafe() : null;
     try {
       const srcW = rawBitmap ? (rawBitmap.width || rawBitmap.naturalWidth) : 0;
       const srcH = rawBitmap ? (rawBitmap.height || rawBitmap.naturalHeight) : 0;
@@ -4157,15 +4153,24 @@
       tempCanvas.height = size.height;
       const tempCtx = tempCanvas.getContext('2d', { alpha: false });
 
-      if (!renderCapturedOutputFrame(tempCanvas, tempCtx, isPortrait, rawBitmap)) return bestScoreSoFar;
+      if (!renderCapturedOutputFrame(tempCanvas, tempCtx, isPortrait, rawBitmap)) {
+        tempCanvas.width = 1;
+        tempCanvas.height = 1;
+        return bestScoreSoFar;
+      }
 
       const score = scoreCanvasBrightnessFast(tempCanvas);
       if (score >= bestScoreSoFar) {
         dom.bufferCanvas.width = size.width;
         dom.bufferCanvas.height = size.height;
         bufferCtx.drawImage(tempCanvas, 0, 0);
+        tempCanvas.width = 1;
+        tempCanvas.height = 1;
         return score;
       }
+
+      tempCanvas.width = 1;
+      tempCanvas.height = 1;
       return bestScoreSoFar;
     } finally {
       if (rawBitmap && typeof rawBitmap.close === 'function') {
@@ -4353,7 +4358,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. Perekaman VIDEO 30fps Mulus Tanpa Patah-Patah (Sinkron Frame Manual + Reaksi)
+  // 6. Perekaman VIDEO 30fps Mulus Tanpa Patah-Patah
   // --------------------------------------------------------------------------
   function getStamp() {
     const d = new Date();
@@ -4634,10 +4639,9 @@
     let peakOffsetMs = 600;
 
     try {
-      // Ambil frame HD penuh dari sensor kamera (8MP–12MP)
-      bestScore = await captureBestPeakStill(isPortrait, -1);
-
       if (!shouldTriggerFlash) {
+        // Tanpa flash: aman mengambil foto mentah sensor 1x lewat ImageCapture
+        bestScore = await captureBestPeakStill(isPortrait, -1, { useHardwarePhoto: true });
         peakOffsetMs = Math.max(150, performance.now() - liveStartTs);
         if (state.liveEnabled) {
           await sleep(1750);
@@ -4645,6 +4649,8 @@
           await sleep(40);
         }
       } else {
+        // Dengan flash: ambil dari stream video HD agar hardware ISP tidak lock/crash saat torch ON
+        bestScore = await captureBestPeakStill(isPortrait, -1, { useHardwarePhoto: false });
         if (state.liveEnabled) await sleep(280);
         await setTorch(true);
         await sleep(160);
@@ -4654,10 +4660,10 @@
 
         await setTorch(true);
         await sleep(440);
-        bestScore = await captureBestPeakStill(isPortrait, -1);
+        bestScore = await captureBestPeakStill(isPortrait, -1, { useHardwarePhoto: false });
         peakOffsetMs = performance.now() - liveStartTs;
         await sleep(140);
-        bestScore = await captureBestPeakStill(isPortrait, bestScore);
+        bestScore = await captureBestPeakStill(isPortrait, bestScore, { useHardwarePhoto: false });
         await setTorch(false);
         if (state.liveEnabled) await sleep(680);
       }
@@ -4666,9 +4672,8 @@
       const outH = dom.bufferCanvas.height;
       const mpText = ((outW * outH) / 1_000_000).toFixed(1);
 
-      // Konversi langsung ke Blob biner JPEG 0.96 (lebih cepat & hemat RAM daripada DataURL panjang)
       const stillBlob = await new Promise((resolve) =>
-        dom.bufferCanvas.toBlob((b) => resolve(b), 'image/jpeg', 0.96)
+        dom.bufferCanvas.toBlob((b) => resolve(b), 'image/jpeg', 0.95)
       );
       if (!stillBlob) return;
 
@@ -4740,7 +4745,6 @@
       state.isCapturing = false;
       if (dom.btnShutter) dom.btnShutter.classList.remove('capturing');
 
-      // Kembalikan ukuran kanvas sementara ke 2x2 px segera setelah jepretan selesai agar RAM kembali kosong
       dom.bufferCanvas.width = 2;
       dom.bufferCanvas.height = 2;
       portraitFgCanvas.width = 2;
@@ -4751,7 +4755,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. Galeri Lokal ala iOS Photos (Dengan Hemat Baterai Otomatis)
+  // 7. Galeri Lokal ala iOS Photos
   // --------------------------------------------------------------------------
   function releaseActiveVideoUrl() {
     if (state.activeVideoObjectUrl) {
@@ -5671,25 +5675,20 @@
       });
     }
 
-    dom.galFilterChips.forEach((chip) => {
-      chip.addEventListener('click', () => {
-        triggerHaptic(8);
-        setGalleryCategoryFilter(chip.dataset.galFilter);
-      });
-    });
-
     if (dom.btnBatchDownload) {
-      dom.btnBatchDownload.addEventListener('click', downloadSelectedGalleryItems);
+      dom.btnBatchDownload.addEventListener('click', () => {
+        downloadSelectedGalleryItems();
+      });
     }
 
     if (dom.btnBatchDelete) {
       dom.btnBatchDelete.addEventListener('click', async () => {
-        const ids = Array.from(state.selectedIds);
-        if (ids.length === 0) return;
-        const ok = window.confirm(`Hapus ${ids.length} item terpilih secara permanen dari Galeri MyJepret?`);
+        const count = state.selectedIds.size;
+        if (count === 0) return;
+        const ok = window.confirm(`Hapus ${count} item yang dipilih dari galeri?`);
         if (!ok) return;
-        triggerHaptic(18);
-        await deleteMultipleMediaFromLocalGallery(ids);
+        triggerHaptic(16);
+        await deleteMultipleMediaFromLocalGallery(Array.from(state.selectedIds));
       });
     }
 
@@ -5697,87 +5696,89 @@
       dom.btnClearAllGallery.addEventListener('click', async () => {
         if (state.galleryItems.length === 0) return;
         const ok = window.confirm(
-          `Hapus semua (${state.galleryItems.length}) foto dan video dari Galeri MyJepret secara permanen?`
+          `Hapus semua (${state.galleryItems.length}) foto dan video dari galeri lokal?`
         );
         if (!ok) return;
-        triggerHaptic(20);
+        triggerHaptic(18);
         await clearAllLocalGallery();
       });
     }
 
+    dom.galFilterChips.forEach((chip) => {
+      chip.addEventListener('click', () => {
+        triggerHaptic(8);
+        setGalleryCategoryFilter(chip.dataset.galFilter || 'all');
+      });
+    });
+
     if (dom.btnToggleMediaInfo) {
-      dom.btnToggleMediaInfo.addEventListener('click', (e) => {
-        e.stopPropagation();
+      dom.btnToggleMediaInfo.addEventListener('click', () => {
         triggerHaptic(8);
         if (dom.galInfoSheet) dom.galInfoSheet.classList.toggle('hidden');
       });
     }
 
     if (dom.btnCloseInfoSheet) {
-      dom.btnCloseInfoSheet.addEventListener('click', (e) => {
-        e.stopPropagation();
+      dom.btnCloseInfoSheet.addEventListener('click', () => {
+        triggerHaptic(8);
         if (dom.galInfoSheet) dom.galInfoSheet.classList.add('hidden');
       });
     }
 
+    let galTouchStartX = 0;
+    let galTouchStartY = 0;
+    let galPressTimer = null;
+    let galLongPressed = false;
+
     if (dom.previewMediaBox) {
-      let holdTimer = null;
-      let isHoldingLive = false;
-      let swipeStartX = 0;
-      let swipeStartY = 0;
+      dom.previewMediaBox.addEventListener('touchstart', (e) => {
+        if (!e.touches || e.touches.length !== 1) return;
+        galTouchStartX = e.touches[0].clientX;
+        galTouchStartY = e.touches[0].clientY;
+        galLongPressed = false;
 
-      const startHold = (e) => {
-        if (e.touches && e.touches.length === 1) {
-          swipeStartX = e.touches[0].clientX;
-          swipeStartY = e.touches[0].clientY;
-        } else if (typeof e.clientX === 'number') {
-          swipeStartX = e.clientX;
-          swipeStartY = e.clientY;
+        clearTimeout(galPressTimer);
+        if (state.activeItem && state.activeItem.isMotion && state.activeItem.mp4Blob) {
+          galPressTimer = setTimeout(() => {
+            galLongPressed = true;
+            triggerHaptic(14);
+            playLiveClipOnce();
+          }, 220);
         }
+      }, { passive: true });
 
-        if (!state.activeItem || !state.activeItem.isMotion || !state.activeItem.mp4Blob) return;
-        holdTimer = setTimeout(() => {
-          isHoldingLive = true;
-          triggerHaptic(12);
-          playLiveClipOnce();
-        }, 210);
-      };
+      dom.previewMediaBox.addEventListener('touchmove', (e) => {
+        if (!e.touches || e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - galTouchStartX;
+        const dy = e.touches[0].clientY - galTouchStartY;
+        if (Math.hypot(dx, dy) > 14) {
+          clearTimeout(galPressTimer);
+        }
+      }, { passive: true });
 
-      const endHold = (e) => {
-        clearTimeout(holdTimer);
-        if (isHoldingLive) {
-          isHoldingLive = false;
+      dom.previewMediaBox.addEventListener('touchend', (e) => {
+        clearTimeout(galPressTimer);
+        if (galLongPressed) {
           stopLiveClipPlayback();
+          galLongPressed = false;
           return;
         }
-
-        let endX = swipeStartX;
-        let endY = swipeStartY;
-        if (e && e.changedTouches && e.changedTouches.length === 1) {
-          endX = e.changedTouches[0].clientX;
-          endY = e.changedTouches[0].clientY;
-        } else if (e && typeof e.clientX === 'number') {
-          endX = e.clientX;
-          endY = e.clientY;
-        }
-
-        const dx = endX - swipeStartX;
-        const dy = endY - swipeStartY;
-        if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+        if (!e.changedTouches || e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - galTouchStartX;
+        const dy = e.changedTouches[0].clientY - galTouchStartY;
+        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
           if (dx < 0) navigateViewerRelative(1);
           else navigateViewerRelative(-1);
         }
-      };
+      });
 
-      dom.previewMediaBox.addEventListener('touchstart', startHold, { passive: true });
-      dom.previewMediaBox.addEventListener('touchend', endHold);
-      dom.previewMediaBox.addEventListener('touchcancel', endHold);
-      dom.previewMediaBox.addEventListener('mousedown', startHold);
-      dom.previewMediaBox.addEventListener('mouseup', endHold);
-      dom.previewMediaBox.addEventListener('mouseleave', () => {
-        clearTimeout(holdTimer);
-        if (isHoldingLive) {
-          isHoldingLive = false;
+      dom.previewMediaBox.addEventListener('mousedown', () => {
+        if (state.activeItem && state.activeItem.isMotion && state.activeItem.mp4Blob) {
+          playLiveClipOnce();
+        }
+      });
+      dom.previewMediaBox.addEventListener('mouseup', () => {
+        if (state.activeItem && state.activeItem.isMotion) {
           stopLiveClipPlayback();
         }
       });
@@ -5785,61 +5786,53 @@
 
     if (dom.btnPlayLivePreview) {
       dom.btnPlayLivePreview.addEventListener('click', () => {
-        triggerHaptic(10);
-        playLiveClipOnce();
+        if (state.activeItem && state.activeItem.isMotion) {
+          triggerHaptic(10);
+          playLiveClipOnce();
+        }
       });
     }
-
-    if (dom.btnDownloadJpg) {
-      dom.btnDownloadJpg.addEventListener('click', downloadActiveMedia);
-    }
-
+    if (dom.btnDownloadJpg) dom.btnDownloadJpg.addEventListener('click', downloadActiveMedia);
     if (dom.btnDeleteCurrent) {
       dom.btnDeleteCurrent.addEventListener('click', async () => {
         if (!state.activeItem) return;
-        const itemName = state.activeItem.fileName || 'media ini';
-        const ok = window.confirm(`Hapus "${itemName}" secara permanen dari Galeri MyJepret?`);
+        const ok = window.confirm(`Hapus "${state.activeItem.fileName}" dari galeri?`);
         if (!ok) return;
-        triggerHaptic(18);
+        triggerHaptic(16);
         await deleteMediaFromLocalGallery(state.activeItem.id);
       });
     }
-
     if (dom.btnRetryCamera) {
       dom.btnRetryCamera.addEventListener('click', () => startCamera({ targetZoom: 1.0 }));
     }
 
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && state.isRecordingVideo) {
-        stopVideoRecording();
-      }
-      if (document.hidden && state.isCountdownRunning) {
-        cancelCountdownTimer();
-      }
-      if (!document.hidden && state.cameraMode === 'portrait' && !state.isRecordingVideo && !state.isGalleryOpen) {
-        startPortraitPreviewLoop();
-      }
-      if (!document.hidden && state.reactionsEnabled && !state.isGalleryOpen) {
-        startReactionEngineLoop();
+      if (document.hidden && state.torchActive) {
+        setTorch(false);
       }
     });
   }
 
   // --------------------------------------------------------------------------
-  // 9. Inisialisasi Instan
+  // 9. Inisialisasi Aplikasi
   // --------------------------------------------------------------------------
-  loadCameraSettings();
-  loadSavedLensProfile();
-  setFlashModeUI(state.flashMode, { persist: false });
-  setColorFilterUI(state.activeFilter, { persist: false });
-  setTimerSecondsUI(state.timerSeconds, { persist: false });
-  applyAspectRatioUI(state.aspectRatio, { persist: false });
-  applyLiveToggleUI(state.liveEnabled, { persist: false });
-  applyReactionToggleUI(state.reactionsEnabled, { persist: false });
-  setPortraitLightingMode(state.portraitLighting, { haptic: false, persist: false });
-  updateZoomUI(1.0);
-  switchCameraMode(state.cameraMode, { animateBlur: false, persist: false });
-  bindEvents();
-  startCamera({ targetZoom: 1.0 });
-  loadAllMediaFromLocalGallery();
+  async function init() {
+    loadCameraSettings();
+    loadSavedLensProfile();
+    bindEvents();
+
+    setFlashModeUI(state.flashMode, { persist: false });
+    setColorFilterUI(state.activeFilter, { persist: false });
+    setTimerSecondsUI(state.timerSeconds, { persist: false });
+    applyAspectRatioUI(state.aspectRatio, { persist: false });
+    applyLiveToggleUI(state.liveEnabled, { persist: false });
+    applyReactionToggleUI(state.reactionsEnabled, { persist: false });
+    setPortraitLightingMode(state.portraitLighting, { haptic: false, persist: false });
+    switchCameraMode(state.cameraMode, { animateBlur: false, persist: false });
+
+    await loadAllMediaFromLocalGallery();
+    await startCamera({ targetZoom: 1.0 });
+  }
+
+  init();
 })();
