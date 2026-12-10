@@ -381,6 +381,41 @@
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+  function suppressNativeMediaCallout(el, { disablePointer = false } = {}) {
+    if (!el) return;
+    el.style.webkitTouchCallout = 'none';
+    el.style.userSelect = 'none';
+    el.style.webkitUserSelect = 'none';
+    if (disablePointer) {
+      el.style.pointerEvents = 'none';
+    }
+    if ('draggable' in el) {
+      el.draggable = false;
+    }
+    if (el.tagName === 'VIDEO') {
+      el.disablePictureInPicture = true;
+      el.setAttribute('controlsList', 'nodownload nofullscreen noremoteplayback');
+    }
+    const blockMenu = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      return false;
+    };
+    el.addEventListener('contextmenu', blockMenu);
+    el.addEventListener('dragstart', blockMenu);
+  }
+
+  function applyGlobalMediaProtection() {
+    suppressNativeMediaCallout(dom.viewfinderStage, { disablePointer: false });
+    suppressNativeMediaCallout(dom.viewfinder, { disablePointer: true });
+    suppressNativeMediaCallout(dom.portraitPreviewCanvas, { disablePointer: true });
+    suppressNativeMediaCallout(dom.reactionCanvas, { disablePointer: true });
+    suppressNativeMediaCallout(dom.lensTransitionCanvas, { disablePointer: true });
+    suppressNativeMediaCallout(dom.previewMediaBox, { disablePointer: false });
+    suppressNativeMediaCallout(dom.previewStillImg, { disablePointer: true });
+    suppressNativeMediaCallout(dom.previewLiveVideo, { disablePointer: true });
+  }
+
   function isFrontCameraActive() {
     if (state.videoTrack && typeof state.videoTrack.getSettings === 'function') {
       const trackFacing = state.videoTrack.getSettings().facingMode;
@@ -3762,6 +3797,7 @@
       }
     }
     dom.viewfinder.srcObject = stream;
+    suppressNativeMediaCallout(dom.viewfinder, { disablePointer: true });
 
     try { await dom.viewfinder.play(); } catch {}
 
@@ -4849,12 +4885,7 @@
       dom.previewLiveVideo.setAttribute('playsinline', '');
       dom.previewLiveVideo.setAttribute('webkit-playsinline', '');
       dom.previewLiveVideo.preload = 'auto';
-      dom.previewLiveVideo.disablePictureInPicture = true;
-      dom.previewLiveVideo.setAttribute('controlsList', 'nodownload nofullscreen noremoteplayback');
-      dom.previewLiveVideo.style.pointerEvents = 'none';
-      dom.previewLiveVideo.style.webkitTouchCallout = 'none';
-      dom.previewLiveVideo.style.userSelect = 'none';
-      dom.previewLiveVideo.style.webkitUserSelect = 'none';
+      suppressNativeMediaCallout(dom.previewLiveVideo, { disablePointer: true });
 
       if (item.isPureVideo && item.mp4Blob) {
         state.activeVideoObjectUrl = URL.createObjectURL(item.mp4Blob);
@@ -4978,6 +5009,8 @@
   // 8. Event Listeners
   // --------------------------------------------------------------------------
   function bindEvents() {
+    applyGlobalMediaProtection();
+
     window.addEventListener('myjepret-mediapipe-ready', () => {
       if (state.isGalleryOpen) return;
       if (state.cameraMode === 'portrait' || state.reactionsEnabled) {
@@ -5566,38 +5599,6 @@
     }
 
     if (dom.previewMediaBox) {
-      const suppressMediaPopup = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        return false;
-      };
-
-      dom.previewMediaBox.style.webkitTouchCallout = 'none';
-      dom.previewMediaBox.style.userSelect = 'none';
-      dom.previewMediaBox.style.webkitUserSelect = 'none';
-      dom.previewMediaBox.addEventListener('contextmenu', suppressMediaPopup);
-      dom.previewMediaBox.addEventListener('dragstart', suppressMediaPopup);
-
-      if (dom.previewStillImg) {
-        dom.previewStillImg.draggable = false;
-        dom.previewStillImg.style.pointerEvents = 'none';
-        dom.previewStillImg.style.webkitTouchCallout = 'none';
-        dom.previewStillImg.style.userSelect = 'none';
-        dom.previewStillImg.style.webkitUserSelect = 'none';
-        dom.previewStillImg.addEventListener('contextmenu', suppressMediaPopup);
-        dom.previewStillImg.addEventListener('dragstart', suppressMediaPopup);
-      }
-
-      if (dom.previewLiveVideo) {
-        dom.previewLiveVideo.disablePictureInPicture = true;
-        dom.previewLiveVideo.setAttribute('controlsList', 'nodownload nofullscreen noremoteplayback');
-        dom.previewLiveVideo.style.pointerEvents = 'none';
-        dom.previewLiveVideo.style.webkitTouchCallout = 'none';
-        dom.previewLiveVideo.style.userSelect = 'none';
-        dom.previewLiveVideo.style.webkitUserSelect = 'none';
-        dom.previewLiveVideo.addEventListener('contextmenu', suppressMediaPopup);
-      }
-
       let viewerTouchStartX = 0;
       let viewerTouchStartY = 0;
       let viewerPressTimer = null;
@@ -5671,23 +5672,14 @@
           dom.galInfoSheet.classList.add('hidden');
           return;
         }
-        if (state.activeItem && state.activeItem.isMotion && !state.activeItem.isPureVideo) {
-          triggerHaptic(8);
+        if (state.activeItem && state.activeItem.isMotion) {
           playLiveClipOnce();
         }
       });
     }
 
-    if (dom.btnPlayLivePreview) {
-      dom.btnPlayLivePreview.addEventListener('click', (e) => {
-        e.stopPropagation();
-        triggerHaptic(10);
-        playLiveClipOnce();
-      });
-    }
-
+    if (dom.btnPlayLivePreview) dom.btnPlayLivePreview.addEventListener('click', playLiveClipOnce);
     if (dom.btnDownloadJpg) dom.btnDownloadJpg.addEventListener('click', downloadActiveMedia);
-
     if (dom.btnDeleteCurrent) {
       dom.btnDeleteCurrent.addEventListener('click', () => {
         if (state.activeItem) {
@@ -5696,10 +5688,10 @@
         }
       });
     }
-
     if (dom.btnClearAllGallery) {
       dom.btnClearAllGallery.addEventListener('click', () => {
-        if (state.galleryItems.length > 0 && confirm('Kosongkan seluruh foto & video di Galeri Lokal?')) {
+        if (state.galleryItems.length === 0) return;
+        if (confirm('Hapus semua foto & video dari galeri MyJepret?')) {
           triggerHaptic(18);
           clearAllLocalGallery();
         }
@@ -5707,12 +5699,27 @@
     }
 
     if (dom.btnRetryCamera) {
-      dom.btnRetryCamera.addEventListener('click', () => startCamera({ targetZoom: 1.0 }));
+      dom.btnRetryCamera.addEventListener('click', () => {
+        state.isGalleryOpen = false;
+        state.cameraPausedForGallery = false;
+        startCamera({ targetZoom: 1.0 });
+      });
     }
 
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && state.isRecordingVideo) stopVideoRecording();
-      if (document.hidden && state.isCountdownRunning) cancelCountdownTimer();
+      if (document.hidden) {
+        if (state.isCountdownRunning) cancelCountdownTimer();
+        stopPortraitPreviewLoop();
+        stopReactionEngineLoop();
+        setTorch(false);
+        if (state.isRecordingVideo) stopVideoRecording();
+      } else if (!state.isGalleryOpen) {
+        if (!state.stream) startCamera({ targetZoom: state.currentZoom });
+        else {
+          if (state.cameraMode === 'portrait') startPortraitPreviewLoop();
+          if (state.reactionsEnabled) startReactionEngineLoop();
+        }
+      }
     });
   }
 
@@ -5722,14 +5729,18 @@
   async function init() {
     loadSavedLensProfile();
     loadCameraSettings();
+
+    // Terapkan seluruh konfigurasi tersimpan secara presisi sebelum kamera dibuka
+    setFlashModeUI(state.flashMode, { persist: false });
+    setColorFilterUI(state.activeFilter, { persist: false });
+    setTimerSecondsUI(state.timerSeconds, { persist: false });
     applyAspectRatioUI(state.aspectRatio, { persist: false });
     applyLiveToggleUI(state.liveEnabled, { persist: false });
     applyReactionToggleUI(state.reactionsEnabled, { persist: false });
-    setColorFilterUI(state.activeFilter, { persist: false });
-    setFlashModeUI(state.flashMode, { persist: false });
-    setTimerSecondsUI(state.timerSeconds, { persist: false });
     setPortraitLightingMode(state.portraitLighting, { haptic: false, persist: false });
     switchCameraMode(state.cameraMode, { animateBlur: false, persist: false });
+    updatePortraitApertureUI();
+
     bindEvents();
     await loadAllMediaFromLocalGallery();
     await startCamera({ targetZoom: 1.0 });
