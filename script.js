@@ -5598,7 +5598,14 @@
 
     if (dom.btnDeleteCurrent) {
       dom.btnDeleteCurrent.addEventListener('click', () => {
-        if (state.activeItem) {
+        if (!state.activeItem) return;
+        const itemLabel = state.activeItem.isPureVideo
+          ? 'video ini'
+          : state.activeItem.isMotion
+          ? 'Live Photo ini'
+          : 'foto ini';
+
+        if (confirm(`Apakah kamu yakin ingin menghapus ${itemLabel} secara permanen?`)) {
           triggerHaptic(14);
           deleteMediaFromLocalGallery(state.activeItem.id);
         }
