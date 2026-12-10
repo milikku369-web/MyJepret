@@ -1,5 +1,5 @@
 /* ==========================================================================
-   MyJepret — Mesin Kamera iPhone UI + Smart Optical & AI Portrait Lighting + 8 Reaksi Gestur (Laser Lebar iOS) + 7 Filter + Auto-Save Config + Hemat Baterai Galeri + High-Res (>1MP)
+   MyJepret — Mesin Kamera iPhone UI + Dual-Pipeline (Pratinjau Ringan FPS Tinggi & Jepretan HD >1MP)
    ========================================================================== */
 
 (() => {
@@ -37,7 +37,6 @@
     noir: { label: 'Noir', css: 'grayscale(1) contrast(1.42) brightness(0.90)' }
   };
 
-  // Spektrum warna laser iOS asli: Ungu/Magenta bawah -> Merah -> Oranye -> Kuning -> Hijau Lime -> Hijau Neon -> Padam
   const IOS_LASER_PALETTE_STOPS = [
     { t: 0.00, rgb: [224, 58, 255], haze: [188, 38, 232], intensity: 0.48 },
     { t: 0.14, rgb: [255, 24, 56],  haze: [248, 20, 52],  intensity: 1.00 },
@@ -156,7 +155,6 @@
     toggleShutterSound: document.getElementById('toggleShutterSound'),
     toggleGrid: document.getElementById('toggleGrid'),
 
-    // Elemen Galeri Lokal
     galleryModal: document.getElementById('galleryModal'),
     galleryBrowserView: document.getElementById('galleryBrowserView'),
     btnCloseGallery: document.getElementById('btnCloseGallery'),
@@ -201,7 +199,7 @@
   microEvalCanvas.height = 16;
   const microEvalCtx = microEvalCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
-  // Kanvas offscreen untuk AI Portrait Segmentation & Reaksi Belakang Subjek
+  // Kanvas offscreen ringan untuk AI Portrait Segmentation & Reaksi Belakang Subjek
   const segMaskCanvas = document.createElement('canvas');
   segMaskCanvas.width = 128;
   segMaskCanvas.height = 128;
@@ -212,30 +210,30 @@
   segFeatherCanvas.height = 128;
   const segFeatherCtx = segFeatherCanvas.getContext('2d');
 
+  // Kanvas khusus pratinjau bokeh ultra-ringan (240px) agar tidak membebani GPU
   const bokehMidCanvas = document.createElement('canvas');
   const bokehMidCtx = bokehMidCanvas.getContext('2d', { alpha: false });
 
+  // Kanvas khusus pemrosesan jepretan HD (hanya dipakai saat shutter ditekan)
   const portraitFgCanvas = document.createElement('canvas');
   const portraitFgCtx = portraitFgCanvas.getContext('2d');
 
   const lightingFxCanvas = document.createElement('canvas');
   const lightingFxCtx = lightingFxCanvas.getContext('2d');
 
-  // Kanvas lapisan belakang subjek khusus untuk Reaksi (Laser Neon iOS, Kembang Api, Awan Mendung)
   const reactionBackLayerCanvas = document.createElement('canvas');
   const reactionBackLayerCtx = reactionBackLayerCanvas.getContext('2d');
 
-  // Kanvas tekstur kabut ruangan (Smoke Haze) untuk menerangi berkas kipas laser iOS
   const laserSmokeTexCanvas = document.createElement('canvas');
-  laserSmokeTexCanvas.width = 180;
-  laserSmokeTexCanvas.height = 180;
+  laserSmokeTexCanvas.width = 160;
+  laserSmokeTexCanvas.height = 160;
   const laserSmokeTexCtx = laserSmokeTexCanvas.getContext('2d');
   (function initLaserSmokeTexture() {
-    laserSmokeTexCtx.clearRect(0, 0, 180, 180);
+    laserSmokeTexCtx.clearRect(0, 0, 160, 160);
     const puffs = [
-      [42, 46, 56, 0.34], [128, 38, 62, 0.38], [88, 92, 68, 0.32],
-      [34, 134, 54, 0.30], [142, 128, 60, 0.36], [76, 154, 52, 0.28],
-      [112, 64, 46, 0.32], [58, 108, 48, 0.30]
+      [38, 42, 50, 0.34], [114, 34, 54, 0.38], [78, 82, 60, 0.32],
+      [30, 120, 48, 0.30], [126, 114, 52, 0.36], [68, 138, 46, 0.28],
+      [100, 56, 40, 0.32], [52, 96, 42, 0.30]
     ];
     for (const [px, py, pr, a] of puffs) {
       const g = laserSmokeTexCtx.createRadialGradient(px, py, 2, px, py, pr);
@@ -285,6 +283,7 @@
     portraitPreviewHandle: null,
     portraitPreviewUseRvfc: false,
     lastSegInferTs: 0,
+    lastPortraitRenderTs: 0,
     hasValidPersonMask: false,
     apertureTrayHideTimer: null,
 
@@ -339,7 +338,6 @@
     liveEnabled: false,
     aspectRatio: '3:4',
 
-    // Pengaturan Kamera (Umpan balik getar default: OFF)
     settings: {
       mirrorSelfie: true,
       haptic: false,
@@ -499,7 +497,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0B. Sistem Simpan Konfigurasi Lengkap (Reaksi, Live Photo, Rasio, Filter, dll.)
+  // 0B. Sistem Simpan Konfigurasi Lengkap
   // --------------------------------------------------------------------------
   function applyAspectRatioUI(ratio, { persist = true } = {}) {
     const validRatio = VALID_RATIOS.includes(ratio) ? ratio : '3:4';
@@ -716,16 +714,16 @@
 
   function createCompactThumbnailFromCanvas(sourceCanvas) {
     try {
-      const maxW = 480;
+      const maxW = 420;
       const scale = Math.min(1, maxW / (sourceCanvas.width || maxW));
       const c = document.createElement('canvas');
       c.width = Math.max(1, Math.round(sourceCanvas.width * scale));
       c.height = Math.max(1, Math.round(sourceCanvas.height * scale));
       const ctx = c.getContext('2d', { alpha: false });
       ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
+      ctx.imageSmoothingQuality = 'medium';
       ctx.drawImage(sourceCanvas, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', 0.85);
+      return c.toDataURL('image/jpeg', 0.82);
     } catch {
       return '';
     }
@@ -851,6 +849,15 @@
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
+
+      // Bebaskan string base64 HD dari RAM setelah aman tersimpan di IndexedDB (kecuali item terbaru)
+      if (state.galleryItems.length > 1) {
+        for (let i = 1; i < state.galleryItems.length; i++) {
+          if (state.galleryItems[i].compactThumbUrl) {
+            state.galleryItems[i].thumbDataUrl = state.galleryItems[i].compactThumbUrl;
+          }
+        }
+      }
     } catch {}
   }
 
@@ -885,38 +892,14 @@
     }
     refreshGalleryCountersAndThumb();
 
-    try {
-      const db = await openGalleryDbWithTimeout();
-      const blobRows = await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).getAll();
-        req.onsuccess = () => resolve(req.result || []);
-        req.onerror = () => reject(req.error);
-      });
-
-      const blobMap = new Map(blobRows.map((r) => [r.id, r]));
-      for (const item of state.galleryItems) {
-        const row = blobMap.get(item.id);
-        if (!row) continue;
-        if (row.fileBuffer) {
-          item.blob = new Blob([row.fileBuffer], { type: row.mimeType || 'image/jpeg' });
-          item.fileSize = item.blob.size;
-        }
-        if (row.mp4Buffer) {
-          item.mp4Blob = new Blob([row.mp4Buffer], { type: row.mp4MimeType || 'video/mp4' });
-        } else if (item.isMotion && item.blob) {
-          item.mp4Blob = await extractMp4BlobFromMotionJpg(item.blob);
-        }
-        if (row.fullStillDataUrl) {
-          item.thumbDataUrl = row.fullStillDataUrl;
-        }
-      }
-      refreshGalleryCountersAndThumb();
-    } catch {}
+    // Muat penuh hanya saat dibutuhkan agar startup kamera secepat kilat dan hemat RAM
+    if (state.galleryItems.length > 0) {
+      hydrateItemBlobsFromDbIfNeeded(state.galleryItems[0]).catch(() => {});
+    }
   }
 
   async function hydrateItemBlobsFromDbIfNeeded(item) {
-    if (!item || (item.mp4Blob && item.blob && item.blob.size > 100000)) return;
+    if (!item || (item.mp4Blob && item.blob && item.blob.size > 150000)) return;
     try {
       const db = await openGalleryDbWithTimeout();
       const row = await new Promise((resolve, reject) => {
@@ -1027,7 +1010,7 @@
       const latest = state.galleryItems[0];
       if (dom.galleryPlaceholderIcon) dom.galleryPlaceholderIcon.classList.add('hidden');
       if (dom.lastThumbImg) {
-        dom.lastThumbImg.src = latest.thumbDataUrl;
+        dom.lastThumbImg.src = latest.compactThumbUrl || latest.thumbDataUrl;
         dom.lastThumbImg.classList.remove('hidden');
       }
       if (dom.thumbTypeBadge) {
@@ -1227,7 +1210,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0E. Tap-to-Focus Aktif, Penggeser Cahaya Matahari & Kunci AE/AF (Gembok)
+  // 0E. Tap-to-Focus Aktif, Penggeser Cahaya Matahari & Kunci AE/AF
   // --------------------------------------------------------------------------
   function clearFocusTimers() {
     if (state.focusHideTimer) {
@@ -1270,7 +1253,10 @@
   function applyExposureVisualFilter() {
     if (!dom.viewfinder) return;
     const extra = state.cameraMode === 'portrait' ? getSubjectLightingFilter(state.portraitLighting) : '';
-    dom.viewfinder.style.filter = buildCombinedVideoCssFilter(extra);
+    const nextFilter = buildCombinedVideoCssFilter(extra) || 'none';
+    if (dom.viewfinder.style.filter !== nextFilter) {
+      dom.viewfinder.style.filter = nextFilter;
+    }
   }
 
   async function resetHardwareExposureToAuto() {
@@ -1471,7 +1457,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0F. Smart Subject + Optical Focus Depth Bokeh + 6 Efek Portrait Lighting
+  // 0F. Smart Subject + Optical Focus Depth Bokeh + 6 Efek Portrait Lighting (Ultra-Ringan)
   // --------------------------------------------------------------------------
   function getPortraitBlurFactor() {
     const fStop = Math.max(1.4, Math.min(8.0, state.portraitAperture));
@@ -1662,23 +1648,21 @@
 
       segMaskCtx.putImageData(segImageDataCache, 0, 0);
 
+      // Feathering 2-langkah yang jauh lebih ringan & bersih daripada 4x redraw
       const qW = Math.max(24, mw >> 2);
       const qH = Math.max(24, mh >> 2);
       segFeatherCtx.clearRect(0, 0, mw, mh);
       segFeatherCtx.imageSmoothingEnabled = true;
-      segFeatherCtx.imageSmoothingQuality = 'high';
-
-      segFeatherCtx.drawImage(segMaskCanvas, -1.5, 0, mw, mh);
-      segFeatherCtx.drawImage(segMaskCanvas, 1.5, 0, mw, mh);
-      segFeatherCtx.drawImage(segMaskCanvas, 0, -1.5, mw, mh);
-      segFeatherCtx.drawImage(segMaskCanvas, 0, 1.5, mw, mh);
+      segFeatherCtx.imageSmoothingQuality = 'low';
+      segFeatherCtx.drawImage(segMaskCanvas, 0, 0, qW, qH);
 
       segMaskCtx.clearRect(0, 0, mw, mh);
       segMaskCtx.imageSmoothingEnabled = true;
-      segMaskCtx.imageSmoothingQuality = 'high';
-      segMaskCtx.drawImage(segFeatherCanvas, 0, 0, qW, qH);
+      segMaskCtx.imageSmoothingQuality = 'medium';
+      segMaskCtx.drawImage(segFeatherCanvas, 0, 0, qW, qH, 0, 0, mw, mh);
+
       segFeatherCtx.clearRect(0, 0, mw, mh);
-      segFeatherCtx.drawImage(segMaskCtx.canvas, 0, 0, qW, qH, 0, 0, mw, mh);
+      segFeatherCtx.drawImage(segMaskCanvas, 0, 0, mw, mh);
 
       state.hasValidPersonMask = true;
       return true;
@@ -1688,7 +1672,7 @@
     }
   }
 
-  function computeBokehGeometry(tw, th) {
+  function computeBokehGeometry(tw, th, isPreview = false) {
     const vid = dom.viewfinder;
     const srcW = vid.videoWidth || 1280;
     const srcH = vid.videoHeight || 960;
@@ -1715,9 +1699,10 @@
     }
 
     const blurStrength = getPortraitBlurFactor();
-    const midLongSide = 480;
-    const midW = tw >= th ? midLongSide : Math.max(180, Math.round(midLongSide * targetAspect));
-    const midH = th > tw ? midLongSide : Math.max(180, Math.round(midLongSide / targetAspect));
+    // Pratinjau memakai buffer 200px (super cepat), sedangkan hasil foto memakai buffer penuh
+    const midLongSide = isPreview ? 200 : 640;
+    const midW = tw >= th ? midLongSide : Math.max(120, Math.round(midLongSide * targetAspect));
+    const midH = th > tw ? midLongSide : Math.max(120, Math.round(midLongSide / targetAspect));
 
     if (bokehMidCanvas.width !== midW || bokehMidCanvas.height !== midH) {
       bokehMidCanvas.width = midW;
@@ -1794,21 +1779,20 @@
     ctx.restore();
   }
 
-  // Pratinjau Real-Time Tajam Native untuk Semua 6 Efek Portrait Lighting + Filter Warna
+  // Pratinjau Real-Time Ultra-Ringan (200px downscale + GPU blur ringan)
   function renderPortraitPreviewOverlay(targetCanvas, targetCtx) {
     const tw = targetCanvas.width;
     const th = targetCanvas.height;
     if (!tw || !th) return false;
 
-    const { vid, srcW, srcH, sx, sy, sw, sh, midW, midH, blurPx } = computeBokehGeometry(tw, th);
+    const { vid, srcW, srcH, sx, sy, sw, sh, midW, midH, blurPx } = computeBokehGeometry(tw, th, true);
     if (!vid || vid.readyState < 2) return false;
 
     const isMirrored = isFrontCameraActive();
     const lighting = state.portraitLighting;
     const isSolidBackdrop = lighting === 'stage' || lighting === 'stage-mono' || lighting === 'highkey-mono';
 
-    const lightingFilter = getSubjectLightingFilter(lighting);
-    dom.viewfinder.style.filter = buildCombinedVideoCssFilter(lightingFilter);
+    applyExposureVisualFilter();
 
     targetCtx.save();
     targetCtx.globalCompositeOperation = 'source-over';
@@ -1822,20 +1806,20 @@
       const midBlur = `blur(${Math.max(2, Math.round(blurPx * (midW / tw)))}px)`;
       bokehMidCtx.save();
       bokehMidCtx.imageSmoothingEnabled = true;
-      bokehMidCtx.imageSmoothingQuality = 'high';
+      bokehMidCtx.imageSmoothingQuality = 'low';
       bokehMidCtx.filter = colorCss ? `${colorCss} ${midBlur}` : midBlur;
       if (isMirrored) {
         bokehMidCtx.translate(midW, 0);
         bokehMidCtx.scale(-1, 1);
       }
-      const padX = Math.round(midW * 0.06);
-      const padY = Math.round(midH * 0.06);
+      const padX = Math.round(midW * 0.05);
+      const padY = Math.round(midH * 0.05);
       bokehMidCtx.drawImage(vid, sx, sy, sw, sh, -padX, -padY, midW + padX * 2, midH + padY * 2);
       bokehMidCtx.restore();
 
       targetCtx.globalAlpha = 0.94;
       targetCtx.imageSmoothingEnabled = true;
-      targetCtx.imageSmoothingQuality = 'high';
+      targetCtx.imageSmoothingQuality = 'low';
       targetCtx.drawImage(bokehMidCanvas, 0, 0, tw, th);
       targetCtx.globalAlpha = 1.0;
 
@@ -1876,7 +1860,7 @@
     return true;
   }
 
-  // Hasil Jepretan High-Res (>1MP, tajam di subjek, bokeh Gaussian halus di latar belakang)
+  // Hasil Jepretan High-Res (>1MP, subjek tajam HD penuh, latar belakang bokeh halus)
   function renderPortraitBokehToCanvas(targetCanvas, targetCtx, { includeVignette = true } = {}) {
     const tw = targetCanvas.width;
     const th = targetCanvas.height;
@@ -1887,9 +1871,9 @@
       portraitFgCanvas.height = th;
     }
 
-    if (!drawCroppedVideoFrame(portraitFgCanvas, portraitFgCtx, false)) return false;
+    if (!drawCroppedVideoFrame(portraitFgCanvas, portraitFgCtx, false, false, 'high')) return false;
 
-    const { srcW, srcH, sx, sy, sw, sh, blurPx } = computeBokehGeometry(tw, th);
+    const { srcW, srcH, sx, sy, sw, sh, midW, midH, blurPx } = computeBokehGeometry(tw, th, false);
     const isMirroredCapture = shouldMirrorSavedSelfie();
     const lighting = state.portraitLighting;
     const isSolidBackdrop = lighting === 'stage' || lighting === 'stage-mono' || lighting === 'highkey-mono';
@@ -1899,13 +1883,21 @@
       targetCtx.fillStyle = lighting === 'highkey-mono' ? '#f7f7f8' : '#000000';
       targetCtx.fillRect(0, 0, tw, th);
     } else {
-      const padX = Math.round(tw * 0.06);
-      const padY = Math.round(th * 0.06);
+      // Blur latar belakang di buffer 640px lalu upscale halus -> tetap lembut & 5x lebih cepat dari blur 2048px
+      const midBlurPx = Math.max(2, Math.round(blurPx * (midW / tw)));
+      const padX = Math.round(midW * 0.06);
+      const padY = Math.round(midH * 0.06);
+
+      bokehMidCtx.save();
+      bokehMidCtx.imageSmoothingEnabled = true;
+      bokehMidCtx.imageSmoothingQuality = 'high';
+      bokehMidCtx.filter = `blur(${midBlurPx}px)`;
+      bokehMidCtx.drawImage(portraitFgCanvas, -padX, -padY, midW + padX * 2, midH + padY * 2);
+      bokehMidCtx.restore();
+
       targetCtx.imageSmoothingEnabled = true;
       targetCtx.imageSmoothingQuality = 'high';
-      targetCtx.filter = `blur(${blurPx}px)`;
-      targetCtx.drawImage(portraitFgCanvas, -padX, -padY, tw + padX * 2, th + padY * 2);
-      targetCtx.filter = 'none';
+      targetCtx.drawImage(bokehMidCanvas, 0, 0, tw, th);
 
       if (lighting === 'contour') {
         targetCtx.fillStyle = 'rgba(0, 0, 0, 0.34)';
@@ -2030,23 +2022,28 @@
       const canvas = dom.portraitPreviewCanvas;
 
       if (stage && canvas && portraitPreviewCtx && vid && vid.readyState >= 2) {
-        if (state.segmenterReady && now - state.lastSegInferTs >= 65) {
+        // Inferensi AI dibatasi ~10 FPS (100ms) agar CPU/GPU tetap adem
+        if (state.segmenterReady && now - state.lastSegInferTs >= 100) {
           state.lastSegInferTs = now;
           updateSegmentationMaskFromVideo(now);
         }
 
-        const maxPreviewSide = 540;
-        const stageRatio = (stage.clientWidth || 3) / (stage.clientHeight || 4);
-        const targetW = stageRatio >= 1 ? maxPreviewSide : Math.round(maxPreviewSide * stageRatio);
-        const targetH = stageRatio < 1 ? maxPreviewSide : Math.round(maxPreviewSide / stageRatio);
+        // Render pratinjau bokeh dibatasi ~24 FPS (40ms) di resolusi kanvas 320px (ringan sekali)
+        if (now - state.lastPortraitRenderTs >= 40) {
+          state.lastPortraitRenderTs = now;
+          const maxPreviewSide = 320;
+          const stageRatio = (stage.clientWidth || 3) / (stage.clientHeight || 4);
+          const targetW = stageRatio >= 1 ? maxPreviewSide : Math.round(maxPreviewSide * stageRatio);
+          const targetH = stageRatio < 1 ? maxPreviewSide : Math.round(maxPreviewSide / stageRatio);
 
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = Math.max(240, targetW);
-          canvas.height = Math.max(240, targetH);
+          if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = Math.max(180, targetW);
+            canvas.height = Math.max(180, targetH);
+          }
+
+          renderPortraitPreviewOverlay(canvas, portraitPreviewCtx);
+          canvas.classList.remove('hidden');
         }
-
-        renderPortraitPreviewOverlay(canvas, portraitPreviewCtx);
-        canvas.classList.remove('hidden');
       }
 
       if (state.cameraMode === 'portrait' && !state.isRecordingVideo && !state.isGalleryOpen) {
@@ -2085,7 +2082,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 0G. Mesin 8 Reaksi Gestur Tangan Real-Time Ala iOS (Laser Volumetrik Lebar)
+  // 0G. Mesin 8 Reaksi Gestur Tangan Real-Time Ala iOS (Hemat GPU saat Idle)
   // --------------------------------------------------------------------------
   async function ensureGestureRecognizerLoaded() {
     if (state.gestureRecognizerReady && state.gestureRecognizer) return true;
@@ -2250,10 +2247,9 @@
     };
   }
 
-  // Generator Partikel & Efek untuk 8 Reaksi Gestur
   function spawnBalloonsEffect() {
     const colors = ['#ff3b30', '#ff9500', '#ffcc0a', '#34c759', '#007aff', '#af52de', '#ff2d55'];
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 12; i++) {
       state.reactionParticles.push({
         kind: 'balloon',
         x: 0.08 + Math.random() * 0.84,
@@ -2265,14 +2261,14 @@
         wobblePhase: Math.random() * Math.PI * 2,
         wobbleSpeed: 2.2 + Math.random() * 1.4,
         life: 0,
-        maxLife: 4.4 + Math.random() * 1.2
+        maxLife: 4.2 + Math.random() * 1.0
       });
     }
   }
 
   function spawnConfettiEffect() {
     const colors = ['#ff3b30', '#ffd60a', '#34c759', '#0a84ff', '#ff2d55', '#bf5af2', '#ff9f0a', '#64d2ff'];
-    for (let i = 0; i < 72; i++) {
+    for (let i = 0; i < 60; i++) {
       state.reactionParticles.push({
         kind: 'confetti',
         x: Math.random(),
@@ -2288,7 +2284,7 @@
         flipSpeed: 5 + Math.random() * 6,
         swayPhase: Math.random() * Math.PI * 2,
         life: 0,
-        maxLife: 4.2 + Math.random() * 1.4
+        maxLife: 4.0 + Math.random() * 1.2
       });
     }
   }
@@ -2296,7 +2292,7 @@
   function spawnHearts3DEffect(originNorm) {
     const ox = originNorm ? originNorm.x : 0.5;
     const oy = originNorm ? originNorm.y : 0.55;
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 20; i++) {
       const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.7;
       const speed = 0.14 + Math.random() * 0.24;
       state.reactionParticles.push({
@@ -2310,7 +2306,7 @@
         rotSpeed: (Math.random() - 0.5) * 1.4,
         wobblePhase: Math.random() * Math.PI * 2,
         life: 0,
-        maxLife: 3.2 + Math.random() * 1.1
+        maxLife: 3.1 + Math.random() * 1.0
       });
     }
   }
@@ -2341,7 +2337,7 @@
       ['#30d158', '#64d2ff', '#ffffff'],
       ['#bf5af2', '#5e5ce6', '#ff375f']
     ];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 5; i++) {
       state.fireworkRockets.push({
         x: 0.2 + Math.random() * 0.6,
         y: 0.88,
@@ -2526,7 +2522,7 @@
       if (!state.segmenterReady && !state.segmenterLoading) {
         ensurePortraitSegmenterLoaded();
       } else {
-        const segInterval = state.isRecordingVideo ? 95 : 55;
+        const segInterval = state.isRecordingVideo ? 130 : 90;
         if (state.segmenterReady && now - state.lastSegInferTs >= segInterval) {
           state.lastSegInferTs = now;
           updateSegmentationMaskFromVideo(now);
@@ -2536,7 +2532,6 @@
   }
 
   function stepReactionPhysics(dt, now) {
-    // 1. Siklus Pertunjukan Laser iOS
     let targetDim = 0.0;
     if (state.laserShowActive) {
       const elapsed = now - state.laserShowStartTs;
@@ -2556,7 +2551,7 @@
     const prevDim = state.laserDimLevel;
     state.laserDimLevel += (targetDim - state.laserDimLevel) * Math.min(1, dt * 8.5);
     if (state.laserDimLevel < 0.004 && !state.laserShowActive) state.laserDimLevel = 0;
-    if (Math.abs(state.laserDimLevel - prevDim) > 0.006) {
+    if (Math.abs(state.laserDimLevel - prevDim) > 0.008) {
       applyExposureVisualFilter();
     }
 
@@ -2565,10 +2560,9 @@
       state.laserOriginNorm.y += (Math.max(0.64, Math.min(0.88, state.subjectCenterNorm.y + 0.14)) - state.laserOriginNorm.y) * Math.min(1, dt * 3.0);
     }
 
-    // 2. Awan mendung & hujan deras (👎👎)
     const stormActive = now < state.stormHoldUntil;
     if (stormActive) {
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 5; i++) {
         state.rainDrops.push({
           x: 0.06 + Math.random() * 0.88,
           y: 0.14 + Math.random() * 0.06,
@@ -2595,7 +2589,6 @@
       if (r.y > 1.08) state.rainDrops.splice(i, 1);
     }
 
-    // 3. Roket & ledakan kembang api (👍👍)
     for (let i = state.fireworkRockets.length - 1; i >= 0; i--) {
       const rk = state.fireworkRockets[i];
       if (rk.delay > 0) {
@@ -2604,8 +2597,8 @@
       }
       rk.y += rk.vy * dt;
       if (rk.y <= rk.targetY) {
-        for (let p = 0; p < 44; p++) {
-          const ang = (Math.PI * 2 * p) / 44 + (Math.random() - 0.5) * 0.15;
+        for (let p = 0; p < 36; p++) {
+          const ang = (Math.PI * 2 * p) / 36 + (Math.random() - 0.5) * 0.15;
           const spd = 0.12 + Math.random() * 0.32;
           state.reactionParticles.push({
             kind: 'firework',
@@ -2623,7 +2616,6 @@
       }
     }
 
-    // 4. Partikel aktif (Balon, Konfeti, Hati 3D, Kembang Api)
     for (let i = state.reactionParticles.length - 1; i >= 0; i--) {
       const p = state.reactionParticles[i];
       p.life += dt;
@@ -2657,7 +2649,6 @@
       }
     }
 
-    // 5. Gelembung pikiran jempol (👍 / 👎)
     for (let i = state.reactionBubbles.length - 1; i >= 0; i--) {
       const b = state.reactionBubbles[i];
       b.life += dt;
@@ -2693,7 +2684,6 @@
     return { rgb: last.rgb, haze: last.haze, intensity: last.intensity };
   }
 
-  // Gambar berkas sinar laser volumetrik lebar yang menyebar luas keluar bingkai
   function drawVolumetricLaserRay(ctx, ox, oy, angleRad, lengthPx, rgb, intensity, coreWidthPx, spreadRad = 0.12) {
     if (intensity <= 0.01) return;
     const [r, g, b] = rgb;
@@ -2746,7 +2736,6 @@
     ctx.stroke();
   }
 
-  // Efek Laser Volumetrik Lebar + Kabut Ruangan iOS
   function drawLaserBeamsLayer(ctx, tw, th, now = performance.now()) {
     if (!state.laserShowActive && state.laserDimLevel <= 0.01) return;
 
@@ -2840,7 +2829,6 @@
     ctx.restore();
   }
 
-  // Gambar awan mendung & hujan deras (👎👎)
   function drawStormCloudsAndRain(ctx, tw, th) {
     if (state.stormClouds.length === 0 && state.rainDrops.length === 0) return;
 
@@ -2886,7 +2874,6 @@
     ctx.restore();
   }
 
-  // Gambar Hati Merah 3D Mengilap (🫶)
   function drawGlossy3DHeart(ctx, x, y, sizePx, rot, alpha) {
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -2906,13 +2893,9 @@
     grad.addColorStop(0.80, '#c7002b');
     grad.addColorStop(1.0, '#7a0018');
 
-    ctx.shadowColor = 'rgba(180, 0, 35, 0.45)';
-    ctx.shadowBlur = s * 0.35;
-    ctx.shadowOffsetY = s * 0.14;
     ctx.fillStyle = grad;
     ctx.fill();
 
-    ctx.shadowColor = 'transparent';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
     ctx.beginPath();
     ctx.ellipse(-s * 0.34, s * 0.16, s * 0.16, s * 0.08, -0.55, 0, Math.PI * 2);
@@ -2921,7 +2904,6 @@
     ctx.restore();
   }
 
-  // Gambar Ikon Jempol Putih Bersih Khas iOS
   function drawCleanIosThumbGlyph(ctx, isUp, rMain) {
     ctx.save();
     if (!isUp) {
@@ -2930,8 +2912,6 @@
 
     const s = rMain * 0.48;
     ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.18)';
-    ctx.shadowBlur = s * 0.25;
 
     const cuffX = -s * 0.92;
     const cuffY = -s * 0.12;
@@ -2961,7 +2941,6 @@
     ctx.restore();
   }
 
-  // Gambar Gelembung Pikiran Kaca Transparan + Jempol Putih (👍 / 👎)
   function drawThoughtThumbBubble(ctx, tw, th, b) {
     const progress = b.life / b.maxLife;
     let scale = 1;
@@ -3014,7 +2993,6 @@
     ctx.restore();
   }
 
-  // Render Seluruh Lapisan Reaksi (Belakang Subjek + Depan Subjek)
   function renderReactionEffectsToCanvas(targetCanvas, targetCtx, isMirroredView) {
     const now = performance.now();
     if (!state.reactionsEnabled && !hasAnyActiveReactionEffects(now)) return false;
@@ -3030,7 +3008,6 @@
       state.fireworkRockets.length > 0 ||
       state.reactionParticles.some((p) => p.kind === 'firework');
 
-    // A. Lapisan Belakang Subjek (Laser Volumetrik Lebar iOS, Awan Mendung, Kembang Api)
     if (hasBackLayer) {
       if (reactionBackLayerCanvas.width !== tw || reactionBackLayerCanvas.height !== th) {
         reactionBackLayerCanvas.width = tw;
@@ -3131,7 +3108,6 @@
       targetCtx.drawImage(reactionBackLayerCanvas, 0, 0, tw, th);
     }
 
-    // B. Lapisan Depan Subjek (Konfeti, Balon, Hati 3D, Gelembung Jempol)
     for (const p of state.reactionParticles) {
       if (p.kind === 'firework') continue;
       const progress = p.life / p.maxLife;
@@ -3197,33 +3173,34 @@
       const dt = Math.min(0.08, Math.max(0.008, (now - state.lastReactionFrameTs) / 1000));
       state.lastReactionFrameTs = now;
 
-      const inferInterval = state.isRecordingVideo ? 105 : 85;
+      // Deteksi gestur tangan dibatasi ~7 FPS (140ms) -> super ringan namun responsif dalam <0.3 detik
+      const inferInterval = state.isRecordingVideo ? 160 : 140;
       if (state.reactionsEnabled && now - state.lastGestureInferTs >= inferInterval) {
         state.lastGestureInferTs = now;
         processGestureRecognitionFrame(now);
       }
 
-      stepReactionPhysics(dt, now);
-
+      const activeVisuals = hasAnyActiveReactionEffects(now);
       const stage = dom.viewfinderStage;
       const canvas = dom.reactionCanvas;
-      if (stage && canvas && reactionPreviewCtx) {
-        const activeVisuals = hasAnyActiveReactionEffects(now);
-        if (activeVisuals) {
-          const maxSide = 600;
+
+      if (activeVisuals) {
+        stepReactionPhysics(dt, now);
+        if (stage && canvas && reactionPreviewCtx) {
+          const maxSide = 400;
           const ratio = (stage.clientWidth || 3) / (stage.clientHeight || 4);
           const tw = ratio >= 1 ? maxSide : Math.round(maxSide * ratio);
           const th = ratio < 1 ? maxSide : Math.round(maxSide / ratio);
           if (canvas.width !== tw || canvas.height !== th) {
-            canvas.width = Math.max(240, tw);
-            canvas.height = Math.max(240, th);
+            canvas.width = Math.max(200, tw);
+            canvas.height = Math.max(200, th);
           }
           reactionPreviewCtx.clearRect(0, 0, canvas.width, canvas.height);
           renderReactionEffectsToCanvas(canvas, reactionPreviewCtx, isFrontCameraActive());
           canvas.classList.remove('hidden');
-        } else {
-          canvas.classList.add('hidden');
         }
+      } else if (canvas && !canvas.classList.contains('hidden')) {
+        canvas.classList.add('hidden');
       }
 
       state.reactionLoopRaf = requestAnimationFrame(loop);
@@ -3271,7 +3248,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 1. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2) + Lurus Tengah Shutter
+  // 1. Mode Kamera iPhone: POTRET (0) • FOTO (1) • VIDEO (2)
   // --------------------------------------------------------------------------
   function triggerModeBlurTransition() {
     if (modeBlurTimer) {
@@ -3285,7 +3262,7 @@
       if (dom.modeBlurOverlay) dom.modeBlurOverlay.classList.remove('active');
       if (dom.viewfinder) dom.viewfinder.classList.remove('mode-blur-active');
       modeBlurTimer = null;
-    }, 240);
+    }, 220);
   }
 
   function centerActiveModeItem() {
@@ -3370,7 +3347,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Foto (>1MP High-Res) & Video Murni & Pengukur Cahaya
+  // 2. Dimensi Foto HD (>1 MP) & Video Murni & Pengukur Cahaya
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio) {
     if (state.cameraMode === 'video') return { width: 720, height: 1280 };
@@ -3380,7 +3357,7 @@
     const srcH = (vid && vid.videoHeight) || 0;
     const sensorLong = Math.max(srcW, srcH);
 
-    // Target sisi panjang > 2000px (~3.1 MP pada 4:3, ~2.5 MP pada 1:1, ~2.1 MP pada 9:16)
+    // Output HD tajam di atas 1 MP (~2.1 MP - 3.1 MP)
     const longSide = sensorLong >= 1920 ? Math.min(2560, sensorLong) : 2048;
     const align16 = (val) => Math.max(16, Math.round(val / 16) * 16);
 
@@ -3393,7 +3370,6 @@
       const w = align16(Math.round((h * 9) / 16));
       return { width: w, height: h };
     }
-    // Rasio 3:4 (4:3 Potret) -> e.g. 1536x2048 (~3.15 Megapiksel)
     const h = align16(longSide);
     const w = align16(Math.round((h * 3) / 4));
     return { width: w, height: h };
@@ -3496,7 +3472,7 @@
       }
       return ok;
     }
-    return drawCroppedVideoFrame(targetCanvas, targetCtx, false, true);
+    return drawCroppedVideoFrame(targetCanvas, targetCtx, false, true, 'high');
   }
 
   // --------------------------------------------------------------------------
@@ -3537,8 +3513,8 @@
     const canvas = dom.lensTransitionCanvas;
     if (!vid || vid.readyState < 2 || !vid.videoWidth) return;
 
-    canvas.width = vid.videoWidth;
-    canvas.height = vid.videoHeight;
+    canvas.width = Math.min(720, vid.videoWidth);
+    canvas.height = Math.round(canvas.width * (vid.videoHeight / vid.videoWidth));
     transCtx.save();
     const combinedFilter = buildCombinedVideoCssFilter();
     if (combinedFilter) transCtx.filter = combinedFilter;
@@ -3574,7 +3550,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Pembukaan Kamera High-Res Seimbang & Kontrol UI Tombol Flash Bulat & Timer
+  // 4. Pembukaan Kamera Seimbang (1920x1440 Native Sensor -> 30fps Mulus)
   // --------------------------------------------------------------------------
   function stopCurrentStream({ preserveRecordingState = false } = {}) {
     stopPortraitPreviewLoop();
@@ -3761,9 +3737,10 @@
 
     stopCurrentStream({ preserveRecordingState: state.isRecordingVideo });
 
+    // Stream sensor 1920x1440 (~2.76 MP) menjaga FPS viewfinder tetap mulus tanpa membebani GPU
     const baseConstraints = {
-      width: { ideal: 2560 },
-      height: { ideal: 1920 },
+      width: { ideal: 1920 },
+      height: { ideal: 1440 },
       frameRate: { ideal: 30, max: 60 }
     };
     if (chosenDeviceId) {
@@ -3781,8 +3758,8 @@
     } catch {
       try {
         const fallbackConstraints = {
-          width: { ideal: 1920 },
-          height: { ideal: 1440 }
+          width: { ideal: 1280 },
+          height: { ideal: 960 }
         };
         if (chosenDeviceId) fallbackConstraints.deviceId = { exact: chosenDeviceId };
         else fallbackConstraints.facingMode = { ideal: state.facingMode };
@@ -3800,7 +3777,6 @@
       }
     }
 
-    // Jika pengguna membuka galeri saat kamera sedang proses inisialisasi, langsung matikan stream-nya
     if (state.isGalleryOpen) {
       stream.getTracks().forEach((t) => {
         try { t.stop(); } catch {}
@@ -4118,7 +4094,7 @@
 
     if (needsProcessedTrack) {
       const liveCanvas = document.createElement('canvas');
-      const maxDim = isPortrait ? 540 : 960;
+      const maxDim = isPortrait ? 480 : 840;
       const scale = Math.min(1, maxDim / Math.max(captureSize.width, captureSize.height));
       liveCanvas.width = Math.max(2, Math.floor((captureSize.width * scale) / 2) * 2);
       liveCanvas.height = Math.max(2, Math.floor((captureSize.height * scale) / 2) * 2);
@@ -4171,7 +4147,7 @@
       };
     }
 
-    const options = getOptimalVideoOptions(6_000_000);
+    const options = getOptimalVideoOptions(5_000_000);
     const chunks = [];
 
     let recorder = null;
@@ -4288,7 +4264,7 @@
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
   }
 
-  function getOptimalVideoOptions(bitrate = 8_000_000) {
+  function getOptimalVideoOptions(bitrate = 7_500_000) {
     const codecs = [
       'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
       'video/mp4;codecs=avc1,mp4a.40.2',
@@ -4419,7 +4395,7 @@
     state.videoStreamCleanup = pipeline.cleanup;
 
     const recordStream = new MediaStream([pipeline.track, ...audioTracks]);
-    const options = getOptimalVideoOptions(8_000_000);
+    const options = getOptimalVideoOptions(7_500_000);
 
     state.recordedChunks = [];
     try {
@@ -4462,7 +4438,7 @@
       const vidSize = getAlignedCaptureSize('9:16');
       dom.bufferCanvas.width = vidSize.width;
       dom.bufferCanvas.height = vidSize.height;
-      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, false, true);
+      drawCroppedVideoFrame(dom.bufferCanvas, bufferCtx, false, true, 'high');
       const thumbDataUrl = dom.bufferCanvas.toDataURL('image/jpeg', 0.92);
       const compactThumbUrl = createCompactThumbnailFromCanvas(dom.bufferCanvas) || thumbDataUrl;
 
@@ -4654,6 +4630,12 @@
       await setTorch(false);
       state.isCapturing = false;
       if (dom.btnShutter) dom.btnShutter.classList.remove('capturing');
+
+      // Lepaskan memori buffer HD sementara setelah selesai menyimpan
+      portraitFgCanvas.width = 2;
+      portraitFgCanvas.height = 2;
+      lightingFxCanvas.width = 2;
+      lightingFxCanvas.height = 2;
     }
   }
 
@@ -5536,7 +5518,6 @@
       });
     }
 
-    // --- Event Galeri Lokal (Hemat Baterai: Kamera Mati Saat Buka Galeri, Nyala Lagi Saat Ditutup) ---
     if (dom.btnLastPhoto) {
       dom.btnLastPhoto.addEventListener('click', () => {
         if (state.isRecordingVideo || state.isCapturing) return;
@@ -5724,7 +5705,6 @@
         playLiveClipOnce();
       });
     }
-
     if (dom.btnDownloadJpg) {
       dom.btnDownloadJpg.addEventListener('click', downloadActiveMedia);
     }
@@ -5732,9 +5712,11 @@
     if (dom.btnDeleteCurrent) {
       dom.btnDeleteCurrent.addEventListener('click', () => {
         if (!state.activeItem) return;
-        if (confirm('Hapus foto/video ini dari galeri MyJepret?')) {
+        const targetId = state.activeItem.id;
+        const targetName = state.activeItem.fileName || 'foto ini';
+        if (confirm(`Hapus "${targetName}" dari galeri MyJepret?`)) {
           triggerHaptic(16);
-          deleteMediaFromLocalGallery(state.activeItem.id);
+          deleteMediaFromLocalGallery(targetId);
         }
       });
     }
@@ -5742,7 +5724,7 @@
     if (dom.btnClearAllGallery) {
       dom.btnClearAllGallery.addEventListener('click', () => {
         if (state.galleryItems.length === 0) return;
-        if (confirm(`Hapus semua ${state.galleryItems.length} item di galeri MyJepret?`)) {
+        if (confirm('Hapus semua foto & video yang tersimpan di galeri MyJepret?')) {
           triggerHaptic(18);
           clearAllLocalGallery();
         }
@@ -5750,27 +5732,34 @@
     }
 
     if (dom.btnRetryCamera) {
-      dom.btnRetryCamera.addEventListener('click', () => {
-        if (!state.isGalleryOpen) {
-          startCamera({ targetZoom: 1.0 });
-        }
-      });
+      dom.btnRetryCamera.addEventListener('click', () => startCamera({ targetZoom: 1.0 }));
     }
 
+    // Bebaskan GPU/Kamera jika tab browser disembunyikan atau diminimize
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && state.isRecordingVideo) {
-        stopVideoRecording();
-      }
-      if (!document.hidden && !state.isGalleryOpen) {
-        if (!state.stream || !state.videoTrack || state.videoTrack.readyState !== 'live') {
-          startCamera({ targetZoom: state.currentZoom });
+      if (document.hidden) {
+        if (state.isCountdownRunning) cancelCountdownTimer();
+        stopPortraitPreviewLoop();
+        stopReactionEngineLoop();
+      } else if (!state.isGalleryOpen) {
+        if (state.cameraMode === 'portrait' && !state.isRecordingVideo) {
+          startPortraitPreviewLoop();
+        }
+        if (state.reactionsEnabled) {
+          startReactionEngineLoop();
         }
       }
+    });
+
+    window.addEventListener('beforeunload', () => {
+      stopReactionEngineLoop();
+      stopCurrentStream();
+      releaseActiveVideoUrl();
     });
   }
 
   // --------------------------------------------------------------------------
-  // 9. Inisialisasi Instan
+  // 9. Inisialisasi Aplikasi
   // --------------------------------------------------------------------------
   async function init() {
     loadSavedLensProfile();
@@ -5782,10 +5771,11 @@
     applyAspectRatioUI(state.aspectRatio, { persist: false });
     applyLiveToggleUI(state.liveEnabled, { persist: false });
     applyReactionToggleUI(state.reactionsEnabled, { persist: false });
+    updatePortraitApertureUI();
     setPortraitLightingMode(state.portraitLighting, { haptic: false, persist: false });
 
+    await loadAllMediaFromLocalGallery();
     bindEvents();
-    loadAllMediaFromLocalGallery();
     switchCameraMode(state.cameraMode, { animateBlur: false, persist: false });
     await startCamera({ targetZoom: 1.0 });
   }
