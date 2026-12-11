@@ -257,7 +257,7 @@
     videoTrack: null,
     imageCapturer: null,
     photoCapabilities: null,
-    sensorMaxResolution: { width: 2560, height: 1920 },
+    sensorMaxResolution: { width: 2880, height: 2160 },
     facingMode: 'environment',
     currentZoom: 1.0,
     digitalCropZoom: 1.0,
@@ -3344,18 +3344,18 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. Dimensi Foto HD Stabil & Zero-Freeze Capture
+  // 2. Dimensi Foto HD Tajam & Zero-Freeze Capture
   // --------------------------------------------------------------------------
   function getAlignedCaptureSize(ratio, sourceWidth = 0, sourceHeight = 0) {
-    if (state.cameraMode === 'video') return { width: 720, height: 1280 };
+    if (state.cameraMode === 'video') return { width: 1080, height: 1920 };
 
     const vid = dom.viewfinder;
-    const rawW = sourceWidth || (vid && vid.videoWidth) || 1920;
-    const rawH = sourceHeight || (vid && vid.videoHeight) || 1440;
+    const rawW = sourceWidth || (vid && vid.videoWidth) || 2560;
+    const rawH = sourceHeight || (vid && vid.videoHeight) || 1920;
 
-    // Resolusi HD tajam (2560px) tanpa memicu ISP mode-switch freeze
-    const baseLong = Math.max(rawW, rawH, 2304);
-    const longSide = Math.min(2560, baseLong);
+    // Resolusi tajam hingga 2880px (QHD+/6MP) tanpa memanggil takePhoto()
+    const baseLong = Math.max(rawW, rawH, 2560);
+    const longSide = Math.min(2880, baseLong);
     const align16 = (val) => Math.max(16, Math.round(val / 16) * 16);
 
     if (ratio === '1:1') {
@@ -3556,7 +3556,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Pembukaan Kamera Ringan
+  // 4. Pembukaan Kamera QHD Tajam
   // --------------------------------------------------------------------------
   function stopCurrentStream({ preserveRecordingState = false } = {}) {
     stopPortraitPreviewLoop();
@@ -3748,8 +3748,8 @@
     stopCurrentStream({ preserveRecordingState: state.isRecordingVideo });
 
     const baseConstraints = {
-      width: { ideal: 1920 },
-      height: { ideal: 1440 },
+      width: { ideal: 2560, max: 3840 },
+      height: { ideal: 1920, max: 2160 },
       frameRate: { ideal: 30, max: 60 }
     };
     if (chosenDeviceId) {
@@ -3767,8 +3767,8 @@
     } catch {
       try {
         const fallbackConstraints = {
-          width: { ideal: 1280 },
-          height: { ideal: 960 }
+          width: { ideal: 1920 },
+          height: { ideal: 1440 }
         };
         if (chosenDeviceId) fallbackConstraints.deviceId = { exact: chosenDeviceId };
         else fallbackConstraints.facingMode = { ideal: state.facingMode };
@@ -4058,7 +4058,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 5. Live Photo Recorder & Flash Zero-Freeze
+  // 5. Live Photo Recorder HD (1280px 30fps 7.5Mbps) & Flash Zero-Freeze
   // --------------------------------------------------------------------------
   async function setTorch(enabled) {
     const targetState = Boolean(enabled);
@@ -4124,20 +4124,38 @@
 
     if (needsProcessedTrack) {
       const liveCanvas = document.createElement('canvas');
-      const maxDim = isPortrait ? 480 : 640;
+      const maxDim = isPortrait ? 960 : 1280;
       const scale = Math.min(1, maxDim / Math.max(captureSize.width, captureSize.height));
       liveCanvas.width = Math.max(2, Math.floor((captureSize.width * scale) / 2) * 2);
       liveCanvas.height = Math.max(2, Math.floor((captureSize.height * scale) / 2) * 2);
       const liveCtx = liveCanvas.getContext('2d', { alpha: false, desynchronized: true });
 
-      renderCapturedOutputFrame(liveCanvas, liveCtx, isPortrait, null);
-      const canvasStream = liveCanvas.captureStream(24);
+      const drawLiveFrame = () => {
+        if (isPortrait) {
+          if (state.segmenterReady) {
+            updateSegmentationMaskFromVideo(performance.now());
+          }
+          renderPortraitBokehToCanvas(liveCanvas, liveCtx, { includeVignette: true });
+          if (state.reactionsEnabled || hasAnyActiveReactionEffects()) {
+            renderReactionEffectsToCanvas(liveCanvas, liveCtx, shouldMirrorSavedSelfie());
+          }
+        } else {
+          drawCroppedVideoFrame(liveCanvas, liveCtx, false, true, 'medium');
+        }
+      };
+
+      drawLiveFrame();
+      const canvasStream = liveCanvas.captureStream(0);
+      const canvasTrack = canvasStream.getVideoTracks()[0];
 
       let active = true;
       let timerId = setInterval(() => {
         if (!active) return;
-        renderCapturedOutputFrame(liveCanvas, liveCtx, isPortrait, null);
-      }, 42);
+        drawLiveFrame();
+        if (canvasTrack && typeof canvasTrack.requestFrame === 'function') {
+          canvasTrack.requestFrame();
+        }
+      }, 33);
 
       targetStream = canvasStream;
       cleanupProcessed = () => {
@@ -4152,7 +4170,7 @@
       };
     }
 
-    const options = getOptimalVideoOptions(3_500_000);
+    const options = getOptimalVideoOptions(7_500_000);
     const chunks = [];
 
     let recorder = null;
@@ -4335,7 +4353,7 @@
       const mpText = ((outW * outH) / 1_000_000).toFixed(1);
 
       const stillBlob = await new Promise((resolve) =>
-        dom.bufferCanvas.toBlob((b) => resolve(b), 'image/jpeg', 0.94)
+        dom.bufferCanvas.toBlob((b) => resolve(b), 'image/jpeg', 0.96)
       );
       if (!stillBlob) return;
 
@@ -5676,9 +5694,9 @@
 
       dom.previewMediaBox.addEventListener('touchmove', (e) => {
         if (!holdTimer || e.touches.length !== 1) return;
-        const dx = Math.abs(e.touches[0].clientX - swipeStartX);
-        const dy = Math.abs(e.touches[0].clientY - swipeStartY);
-        if (dx > 14 || dy > 14) {
+        const dx = e.touches[0].clientX - swipeStartX;
+        const dy = e.touches[0].clientY - swipeStartY;
+        if (Math.hypot(dx, dy) > 14) {
           clearTimeout(holdTimer);
           holdTimer = null;
         }
@@ -5697,21 +5715,21 @@
         if (e.changedTouches && e.changedTouches.length === 1) {
           const dx = e.changedTouches[0].clientX - swipeStartX;
           const dy = e.changedTouches[0].clientY - swipeStartY;
-          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
             if (dx < 0) navigateViewerRelative(1);
             else navigateViewerRelative(-1);
           }
         }
       });
 
-      dom.previewMediaBox.addEventListener('touchcancel', () => {
-        if (holdTimer) {
-          clearTimeout(holdTimer);
-          holdTimer = null;
+      dom.previewMediaBox.addEventListener('mousedown', () => {
+        if (state.activeItem && state.activeItem.isMotion && state.activeItem.mp4Blob) {
+          playLiveClipOnce();
         }
-        if (wasHeld) {
+      });
+      dom.previewMediaBox.addEventListener('mouseup', () => {
+        if (state.activeItem && state.activeItem.isMotion && state.activeItem.mp4Blob) {
           stopLiveClipPlayback();
-          wasHeld = false;
         }
       });
     }
@@ -5722,8 +5740,10 @@
 
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
-        if (state.isRecordingVideo) stopVideoRecording();
         if (state.isCountdownRunning) cancelCountdownTimer();
+        stopPortraitPreviewLoop();
+        stopReactionEngineLoop();
+        setTorch(false);
         stopCurrentStream();
       } else if (!state.stream && !state.isGalleryOpen) {
         startCamera({ targetZoom: state.currentZoom });
@@ -5737,6 +5757,7 @@
   async function init() {
     loadSavedLensProfile();
     loadCameraSettings();
+    bindEvents();
 
     setFlashModeUI(state.flashMode, { persist: false });
     setColorFilterUI(state.activeFilter, { persist: false });
@@ -5748,10 +5769,15 @@
     updatePortraitApertureUI();
     switchCameraMode(state.cameraMode, { animateBlur: false, persist: false });
 
-    bindEvents();
-    loadAllMediaFromLocalGallery();
-    await startCamera({ targetZoom: 1.0 });
+    await Promise.all([
+      loadAllMediaFromLocalGallery(),
+      startCamera({ targetZoom: 1.0 })
+    ]);
   }
 
-  init();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
 })();
