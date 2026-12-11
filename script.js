@@ -748,7 +748,7 @@
     return null;
   }
 
-  function openGalleryDbWithTimeout(timeoutMs = 1500) {
+  function openGalleryDbWithTimeout(timeoutMs = 5000) {
     return Promise.race([
       new Promise((resolve, reject) => {
         if (!window.indexedDB) {
@@ -808,6 +808,10 @@
 
     const existingIdx = state.galleryItems.findIndex((it) => it.id === record.id);
     if (existingIdx >= 0) {
+      const oldUrl = state.galleryItems[existingIdx].hdObjectUrl;
+      if (oldUrl && oldUrl !== record.hdObjectUrl) {
+        try { URL.revokeObjectURL(oldUrl); } catch {}
+      }
       state.galleryItems[existingIdx] = record;
     } else {
       state.galleryItems.unshift(record);
@@ -820,7 +824,7 @@
     try {
       const fileBuffer = record.blob ? await record.blob.arrayBuffer() : null;
       const mp4Buffer = record.mp4Blob ? await record.mp4Blob.arrayBuffer() : null;
-      const db = await openGalleryDbWithTimeout();
+      const db = await openGalleryDbWithTimeout(5000);
 
       await new Promise((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -835,14 +839,11 @@
         tx.onerror = () => reject(tx.error);
       });
 
-      if (state.galleryItems.length > 1) {
-        for (let i = 1; i < state.galleryItems.length; i++) {
+      if (state.galleryItems.length > 2) {
+        for (let i = 2; i < state.galleryItems.length; i++) {
           if (state.galleryItems[i].hdObjectUrl) {
             URL.revokeObjectURL(state.galleryItems[i].hdObjectUrl);
             state.galleryItems[i].hdObjectUrl = null;
-          }
-          if (state.galleryItems[i].compactThumbUrl) {
-            state.galleryItems[i].thumbDataUrl = state.galleryItems[i].compactThumbUrl;
           }
         }
       }
@@ -887,9 +888,20 @@
   }
 
   async function hydrateItemBlobsFromDbIfNeeded(item) {
-    if (!item || (item.mp4Blob && item.blob && item.blob.size > 200000)) return;
+    if (!item) return;
+
+    if (item.blob && item.blob.size > 200000) {
+      if (!item.isPureVideo && !item.hdObjectUrl) {
+        item.hdObjectUrl = URL.createObjectURL(item.blob);
+      }
+      if (item.isMotion && !item.mp4Blob) {
+        item.mp4Blob = await extractMp4BlobFromMotionJpg(item.blob);
+      }
+      return;
+    }
+
     try {
-      const db = await openGalleryDbWithTimeout();
+      const db = await openGalleryDbWithTimeout(5000);
       const row = await new Promise((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readonly');
         const req = tx.objectStore(STORE_NAME).get(item.id);
@@ -903,7 +915,6 @@
           if (!item.isPureVideo) {
             if (item.hdObjectUrl) URL.revokeObjectURL(item.hdObjectUrl);
             item.hdObjectUrl = URL.createObjectURL(item.blob);
-            item.thumbDataUrl = item.hdObjectUrl;
           }
         }
         if (row.mp4Buffer) {
@@ -2602,8 +2613,8 @@
             kind: 'firework',
             x: rk.x,
             y: rk.y,
-            vx: Math.cos(ang) * spd,
-            vy: Math.sin(ang) * spd,
+            vx: Math.cos(angle) * spd,
+            vy: Math.sin(angle) * spd,
             color: rk.colors[p % rk.colors.length],
             size: 0.007 + Math.random() * 0.005,
             life: 0,
@@ -4398,6 +4409,7 @@
           const durationSec = (clipResult.durationMs / 1000).toFixed(1);
 
           const finalBlob = buildAndroidMotionPhotoJpg(stillJpegBytes, clipBytes, presentationTimestampUs);
+          const finalHdObjectUrl = URL.createObjectURL(finalBlob);
           const liveMetaText = `Live Photo HD (.JPG)${filterSuffix} • ${durationSec}s • ${outW}×${outH} (${mpText} MP) • ${(finalBlob.size / (1024 * 1024)).toFixed(2)} MB`;
 
           saveMediaToLocalGallery({
@@ -4405,9 +4417,9 @@
             createdAt: Date.now(),
             fileName,
             blob: finalBlob,
-            thumbDataUrl: hdObjectUrl,
+            thumbDataUrl: finalHdObjectUrl,
             compactThumbUrl,
-            hdObjectUrl,
+            hdObjectUrl: finalHdObjectUrl,
             mp4Blob: clipResult.blob,
             isMotion: true,
             isPureVideo: false,
@@ -5686,17 +5698,17 @@
         if (state.activeItem && state.activeItem.isMotion && state.activeItem.mp4Blob) {
           holdTimer = setTimeout(() => {
             wasHeld = true;
-            triggerHaptic(12);
+            triggerHaptic(14);
             playLiveClipOnce();
-          }, 190);
+          }, 180);
         }
       }, { passive: true });
 
       dom.previewMediaBox.addEventListener('touchmove', (e) => {
-        if (!holdTimer || e.touches.length !== 1) return;
+        if (e.touches.length !== 1) return;
         const dx = e.touches[0].clientX - swipeStartX;
         const dy = e.touches[0].clientY - swipeStartY;
-        if (Math.hypot(dx, dy) > 14) {
+        if (Math.hypot(dx, dy) > 14 && holdTimer) {
           clearTimeout(holdTimer);
           holdTimer = null;
         }
@@ -5715,21 +5727,39 @@
         if (e.changedTouches && e.changedTouches.length === 1) {
           const dx = e.changedTouches[0].clientX - swipeStartX;
           const dy = e.changedTouches[0].clientY - swipeStartY;
-          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-            if (dx < 0) navigateViewerRelative(1);
-            else navigateViewerRelative(-1);
+          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+            navigateViewerRelative(dx < 0 ? 1 : -1);
           }
         }
       });
 
       dom.previewMediaBox.addEventListener('mousedown', () => {
-        if (state.activeItem && state.activeItem.isMotion && state.activeItem.mp4Blob) {
+        if (!state.activeItem || !state.activeItem.isMotion || !state.activeItem.mp4Blob) return;
+        holdTimer = setTimeout(() => {
+          wasHeld = true;
           playLiveClipOnce();
+        }, 180);
+      });
+
+      dom.previewMediaBox.addEventListener('mouseup', () => {
+        if (holdTimer) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+        if (wasHeld) {
+          stopLiveClipPlayback();
+          wasHeld = false;
         }
       });
-      dom.previewMediaBox.addEventListener('mouseup', () => {
-        if (state.activeItem && state.activeItem.isMotion && state.activeItem.mp4Blob) {
+
+      dom.previewMediaBox.addEventListener('mouseleave', () => {
+        if (holdTimer) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+        if (wasHeld) {
           stopLiveClipPlayback();
+          wasHeld = false;
         }
       });
     }
@@ -5745,7 +5775,7 @@
         stopReactionEngineLoop();
         setTorch(false);
         stopCurrentStream();
-      } else if (!state.stream && !state.isGalleryOpen) {
+      } else if (!state.isGalleryOpen) {
         startCamera({ targetZoom: state.currentZoom });
       }
     });
@@ -5759,20 +5789,19 @@
     loadCameraSettings();
     bindEvents();
 
+    applyAspectRatioUI(state.aspectRatio, { persist: false });
+    applyLiveToggleUI(state.liveEnabled, { persist: false });
     setFlashModeUI(state.flashMode, { persist: false });
     setColorFilterUI(state.activeFilter, { persist: false });
     setTimerSecondsUI(state.timerSeconds, { persist: false });
-    applyAspectRatioUI(state.aspectRatio, { persist: false });
-    applyLiveToggleUI(state.liveEnabled, { persist: false });
-    applyReactionToggleUI(state.reactionsEnabled, { persist: false });
     setPortraitLightingMode(state.portraitLighting, { haptic: false, persist: false });
     updatePortraitApertureUI();
     switchCameraMode(state.cameraMode, { animateBlur: false, persist: false });
+    applyReactionToggleUI(state.reactionsEnabled, { persist: false });
 
-    await Promise.all([
-      loadAllMediaFromLocalGallery(),
-      startCamera({ targetZoom: 1.0 })
-    ]);
+    loadAllMediaFromLocalGallery().catch(() => {});
+
+    await startCamera({ targetZoom: 1.0 });
   }
 
   if (document.readyState === 'loading') {
